@@ -467,8 +467,8 @@ func TestAnalyzeRecord_ExternalRecipientsDoNotShareTheDnsContext(t *testing.T) {
 		Domain: "example.com",
 		P:      "reject",
 		Sp:     "reject",
-		Rua:    "mailto:a@reporter-one.com,mailto:b@reporter-two.com,mailto:c@reporter-three.com",
-		Ruf:    "mailto:d@reporter-four.com,mailto:e@reporter-five.com",
+		Rua:    "mailto:a@reporter-one.test,mailto:b@reporter-two.test,mailto:c@reporter-three.test",
+		Ruf:    "mailto:d@reporter-four.test,mailto:e@reporter-five.test",
 	}
 
 	// The caller installs one DNS context, exactly as GetDomainSecurity does.
