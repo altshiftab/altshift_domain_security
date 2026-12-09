@@ -139,6 +139,58 @@ func TestCollect(t *testing.T) {
 	}
 }
 
+// The two rules this package raises itself carry its own judgment of how bad
+// they are, which no analysis upstream of it decides.
+func TestCollect_OwnRulesSeverity(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name             string
+		metadata         *domainTypes.Metadata
+		id               string
+		expectedSeverity string
+	}{
+		{
+			// Every other answer in the report is only as trustworthy as the
+			// zone serving it.
+			name:             "an unsigned zone is high",
+			metadata:         &domainTypes.Metadata{DnssecData: &domainTypes.DnssecData{Covered: ptr(false)}},
+			id:               RuleIdDnssecNotCovered,
+			expectedSeverity: problemTypes.SeverityHigh,
+		},
+		{
+			name: "a domain holding no locks is low",
+			metadata: &domainTypes.Metadata{
+				WhoisData: &domainTypes.WhoisData{
+					ServerTransferProhibited: ptr(false),
+					ClientTransferProhibited: ptr(false),
+				},
+			},
+			id:               RuleIdNoDomainLocks,
+			expectedSeverity: problemTypes.SeverityLow,
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			findings := Collect("example.com", testCase.metadata)
+			if len(findings) != 1 || findings[0].Problem == nil {
+				t.Fatalf("expected the one finding, got %v", findingIds(findings))
+			}
+
+			problem := findings[0].Problem
+			if problem.Id != testCase.id {
+				t.Errorf("id = %q, want %q", problem.Id, testCase.id)
+			}
+			if problem.Severity != testCase.expectedSeverity {
+				t.Errorf("severity = %q, want %q", problem.Severity, testCase.expectedSeverity)
+			}
+		})
+	}
+}
+
 func TestCollect_SourcesAndContextAreCarried(t *testing.T) {
 	t.Parallel()
 

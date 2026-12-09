@@ -51,16 +51,18 @@ func noDomainLocksProblem() *problemTypes.Problem {
 	}
 }
 
-// dnssecNotCoveredProblem is what an unsigned zone is reported as. It is low
-// rather than high: an unsigned zone is the norm on most of the internet, and
-// it weakens a domain rather than exposing it outright.
+// dnssecNotCoveredProblem is what an unsigned zone is reported as. It is high:
+// every other answer this report reads - SPF, DKIM, DMARC - is only as
+// trustworthy as the zone that serves it, and without signatures whoever can
+// answer in the domain's place decides what all of them say. That unsigned
+// zones are common says how widespread the weakness is, not how serious.
 func dnssecNotCoveredProblem() *problemTypes.Problem {
 	return &problemTypes.Problem{
 		Id:    RuleIdDnssecNotCovered,
 		Title: "The zone is not signed with DNSSEC",
 		Description: "Without DNSSEC, a resolver cannot tell the domain's real answers from " +
 			"forged ones, so every other record this report relies on can be spoofed in transit.",
-		Severity: problemTypes.SeverityLow,
+		Severity: problemTypes.SeverityHigh,
 	}
 }
 
