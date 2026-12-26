@@ -2,12 +2,12 @@ github.com/altshiftab/altshift_domain_tools v1.15.0 h1:0/EVavkK0Gw5RIFzOX/xKnHD1
 github.com/altshiftab/altshift_domain_tools v1.15.0/go.mod h1:tzwsM0+PVwPwYrhthMFU6THBR7wVL14c3hPBD1DLatI=
 github.com/altshiftab/dns_utils v0.1.0 h1:O7tc2aVBqSlIbxbOXM/qC4KGbE0b6TAtkLgFyERMHJI=
 github.com/altshiftab/dns_utils v0.1.0/go.mod h1:GsZ1KUsUoiPjCFunbg/5BvkNTcEq66iPm7lGPzQYx1k=
-github.com/altshiftab/utils_go v1.151.0 h1:uvR06ANRCxZWugXsDmkKemuiIkp9qDZLnKGGs3vYtdk=
-github.com/altshiftab/utils_go v1.151.0/go.mod h1:lNBqVAWMIhIISNz0pOQnsqRsCPg6S50Q62GH6slGBOk=
+github.com/altshiftab/utils_go v1.167.0 h1:/21Dpae6sk8g4SVaiwjOPF7CSVOtFfwJOj4aJBPZ6U4=
+github.com/altshiftab/utils_go v1.167.0/go.mod h1:lNBqVAWMIhIISNz0pOQnsqRsCPg6S50Q62GH6slGBOk=
 github.com/miekg/dns v1.1.74 h1:L8cDl5Wp6b/17P0GWzWj1kikjJZ1iGhoqSwcxpM1Vok=
 github.com/miekg/dns v1.1.74/go.mod h1:ZUqmJcMPWPy+rZbk6jrZnjjQKlVG6rWqurbnm1tD50w=
-golang.org/x/net v0.64.0 h1:53ifrhEzp+ONK30skBCpjs0ucZyn/eIpWUhqQQjrFNM=
-golang.org/x/net v0.64.0/go.mod h1:gOcQcV4PHo2QhD63hJ2d6hB5KrznRWNqYXmFsfIVSWc=
+golang.org/x/net v0.65.0 h1:NiZK95UyWpPSIeZVsl5H2z+a8qIkbdgqW0FklA2Bpmw=
+golang.org/x/net v0.65.0/go.mod h1:ZX1VKpGHFtZWlJzoohc4zR6CQMLvEsAdDFWxAOLWRwQ=
 golang.org/x/sync v0.25.0 h1:dJnifr0nMV8/SBnBvdo4eSGGnrc3O4FFx6IqvtLcmRs=
 golang.org/x/sync v0.25.0/go.mod h1:sUUOizhqBxiL6pEWpqNLUiaJn1ShEbZ6BBqskPbjZm0=
 golang.org/x/sys v0.51.0 h1:GiQbI5SIsPK6ijvHbEJTccHfVpu1NeUOzk2I0ojkU/s=
