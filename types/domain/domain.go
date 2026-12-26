@@ -110,6 +110,9 @@ type DmarcData struct {
 type DkimData struct {
 	Observation
 	RecordCollection []*dkimTypes.RecordWithProblems `json:"record_collection,omitzero"`
+	// UnansweredSelectors are the selectors the resolver gave no answer for. There may be a record at
+	// any of them, so an assessment that has some is not a complete one.
+	UnansweredSelectors []string `json:"unanswered_selectors,omitzero"`
 }
 
 type DnssecData struct {

@@ -48,12 +48,15 @@ type auditConfig struct {
 // "not established" is a distinct answer from "no": a subdomain has no DNSSEC
 // delegation or registration of its own, so neither is looked up for one.
 type domainReport struct {
-	Domain        string            `json:"domain"`
-	DnssecCovered *bool             `json:"dnssec_covered,omitzero"`
-	DmarcCovered  *bool             `json:"dmarc_covered,omitzero"`
-	RegistryLocks []string          `json:"registry_locks,omitzero"`
-	ClientLocks   []string          `json:"client_locks,omitzero"`
-	Findings      []*report.Finding `json:"findings"`
+	Domain        string   `json:"domain"`
+	DnssecCovered *bool    `json:"dnssec_covered,omitzero"`
+	DmarcCovered  *bool    `json:"dmarc_covered,omitzero"`
+	RegistryLocks []string `json:"registry_locks,omitzero"`
+	ClientLocks   []string `json:"client_locks,omitzero"`
+	// UnansweredDkimSelectors are those the resolver gave no answer for, where
+	// a problem may have gone unseen.
+	UnansweredDkimSelectors []string          `json:"unanswered_dkim_selectors,omitzero"`
+	Findings                []*report.Finding `json:"findings"`
 	// Error records an assessment that failed. The domain is still listed, so a
 	// reader can tell "nothing wrong" from "never looked".
 	Error string `json:"error,omitzero"`
@@ -209,6 +212,9 @@ func assessOne(
 	if dmarcData := metadata.DmarcData; dmarcData != nil {
 		domainResult.DmarcCovered = dmarcData.IsCovered
 	}
+	if dkimData := metadata.DkimData; dkimData != nil {
+		domainResult.UnansweredDkimSelectors = dkimData.UnansweredSelectors
+	}
 	domainResult.RegistryLocks, domainResult.ClientLocks = domainLocks(metadata.WhoisData)
 
 	for _, finding := range report.Collect(domainName, metadata) {
@@ -325,6 +331,10 @@ func writeAuditText(writer io.Writer, auditResult *auditReport) error {
 			coverage(domainResult.DmarcCovered),
 			formatLocks(domainResult.RegistryLocks, domainResult.ClientLocks),
 		)
+
+		if count := len(domainResult.UnansweredDkimSelectors); count > 0 {
+			fmt.Fprintf(&builder, "  ! the resolver did not answer for %d DKIM selector(s)\n", count)
+		}
 
 		if len(domainResult.Findings) == 0 {
 			builder.WriteString("  no problems\n\n")

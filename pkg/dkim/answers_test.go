@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/json/v2"
 	"encoding/pem"
+	"math/big"
 	"slices"
 	"strings"
 	"testing"
@@ -107,6 +108,11 @@ func TestAnalyzeAnswers(t *testing.T) {
 		{
 			name:     "a sound ed25519 key",
 			answers:  []string{"v=DKIM1; k=ed25519; p=" + keys.publicEd25519},
+			expected: [][]string{{}},
+		},
+		{
+			name:     "a note that mentions a private key",
+			answers:  []string{"v=DKIM1; k=rsa; n=PRIVATE KEY kept offline; p=" + keys.publicRsa},
 			expected: [][]string{{}},
 		},
 		{name: "a revoked key", answers: []string{"v=DKIM1; p="}, expected: [][]string{{}}},
@@ -206,6 +212,18 @@ func TestAnalyzeAnswers_PrivateKey(t *testing.T) {
 		{name: "SEC 1", answer: "v=DKIM1; p=" + keys.privateEc},
 		{name: "with whitespace in it", answer: "v=DKIM1; p=" + keys.privatePkcs1[:64] + " " + keys.privatePkcs1[64:]},
 		{name: "with escaped separators", answer: `v=DKIM1\; k=rsa\; p=` + keys.privatePkcs1 + `\;`},
+		{name: "without separators", answer: "v=DKIM1 k=rsa p=" + keys.privatePkcs8},
+		{name: "with the wrong separators", answer: "v:DKIM1, k:rsa, p:" + keys.privatePkcs8},
+		{name: "without any punctuation", answer: "v=DKIM1; p " + keys.privatePkcs8},
+		{name: "in single quotes", answer: "v=DKIM1; k=rsa; p='" + keys.privatePkcs1 + "'"},
+		{name: "in parentheses", answer: "v=DKIM1; k=rsa; p=(" + keys.privatePkcs8 + ")"},
+		{name: "without a tag", answer: "v=DKIM1; k=rsa; " + keys.privatePkcs8},
+		{name: "in a second p=", answer: "v=DKIM1; p=; p=" + keys.privatePkcs1},
+		{name: "in a repeated p=", answer: "v=DKIM1; k=rsa; p=p=" + keys.privatePkcs8},
+		{name: "after the public key", answer: "v=DKIM1; k=rsa; p=" + keys.publicRsa + "; " + keys.privatePkcs8},
+		{name: "in the notes of a sound record", answer: "v=DKIM1; k=rsa; n=" + keys.privatePkcs1 + "; p=" + keys.publicRsa},
+		{name: "OpenSSH", answer: "v=DKIM1; p=" + base64.StdEncoding.EncodeToString([]byte("openssh-key-v1\x00rest"))},
+		{name: "encrypted, as PEM", answer: "v=DKIM1; p=-----BEGIN ENCRYPTED PRIVATE KEY-----Zm9v"},
 		{name: "with an unknown key type", answer: "v=DKIM1; k=exotic; p=" + keys.privatePkcs1},
 	}
 
@@ -231,8 +249,12 @@ func TestAnalyzeAnswers_PrivateKey(t *testing.T) {
 			if err != nil {
 				t.Fatalf("json marshal: %v", err)
 			}
-			_, value, _ := strings.Cut(testCase.answer, "p=")
-			if strings.Contains(string(data), value[:10]) {
+			for _, record := range records {
+				if record.Record.Raw != "" || record.Record.PublicKeyData != "" || record.Record.Notes != "" {
+					t.Errorf("the record was passed on: %s", data)
+				}
+			}
+			if strings.Contains(string(data), testCase.answer[len(testCase.answer)-12:]) {
 				t.Errorf("the report holds the key: %s", data)
 			}
 		})
@@ -295,5 +317,29 @@ func TestBeginsPrivateKey(t *testing.T) {
 				t.Errorf("beginsPrivateKey(%x) = %v, want %v", testCase.data, got, testCase.expected)
 			}
 		})
+	}
+}
+
+// The whole record is searched for the start of a private key, public key included, so a sound key
+// must not come to look like one by chance.
+func TestPublishesPrivateKey_PublicKeys(t *testing.T) {
+	t.Parallel()
+
+	for _, bits := range []int{1024, 2048, 3072} {
+		for range 10 {
+			// The modulus is all that differs between public keys, and need not be a product of
+			// primes to be encoded as one.
+			modulus := make([]byte, bits/8)
+			_, _ = rand.Read(modulus)
+			modulus[0] |= 0x80
+
+			key := &rsa.PublicKey{N: new(big.Int).SetBytes(modulus), E: 65537}
+			for _, der := range [][]byte{must(x509.MarshalPKIXPublicKey(key)), x509.MarshalPKCS1PublicKey(key)} {
+				answer := "v=DKIM1; k=rsa; p=" + base64.StdEncoding.EncodeToString(der)
+				if publishesPrivateKey(answer) {
+					t.Errorf("publishesPrivateKey(%q) = true, want false", answer)
+				}
+			}
+		}
 	}
 }

@@ -322,6 +322,8 @@ func TestWriteAuditText(t *testing.T) {
 				RegistryLocks: []string{"transfer"},
 				ClientLocks:   []string{"update"},
 				Findings:      []*report.Finding{},
+				// Reported beside "no problems", which the domain is then not known to have.
+				UnansweredDkimSelectors: []string{"a", "b"},
 			},
 			{
 				Domain:       "bad.example.com",
@@ -351,6 +353,7 @@ func TestWriteAuditText(t *testing.T) {
 	for _, expected := range []string{
 		"clean.example.com",
 		"no problems",
+		"! the resolver did not answer for 2 DKIM selector(s)",
 		"registry:transfer client:update",
 		"HIGH",
 		"insufficient_p",

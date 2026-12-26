@@ -311,8 +311,8 @@ func GetDomainSpfSecurity(
 // GetDomainSecurity gathers everything the DNS and the registry say about how
 // well the domain is defended.
 //
-// The blocks are gathered concurrently and each carries its own observation
-// time, because they do not complete together. DNSSEC and WHOIS are only asked
+// The blocks are gathered concurrently, but for DKIM's, which comes last, and
+// each carries its own observation time, because they do not complete together. DNSSEC and WHOIS are only asked
 // about for a registered domain: a subdomain has neither of its own.
 // defaultStatusReader is shared by every assessment, so that the list of registries' RDAP servers is
 // read once rather than once per domain.
@@ -475,27 +475,30 @@ func GetDomainSecurity(
 		},
 	)
 
-	errGroup.Go(
-		func() error {
-			recordCollection, err := analyzeDkimSelectors(errGroupCtx, domain, config.DkimSelectors, dnsClient, config.KeyBlocklists)
-			if err != nil {
-				return fmt.Errorf("analyze dkim selectors: %w", err)
-			}
-
-			// The DKIM sweep is many independent lookups rather than one
-			// exchange, so it is stamped when the sweep finished instead of
-			// from a DNS context that would only describe the last of them.
-			domainMetadata.DkimData = &domainTypes.DkimData{
-				Observation:      domainTypes.NewObservation(time.Now()),
-				RecordCollection: recordCollection,
-			}
-
-			return nil
-		},
-	)
-
 	if err := errGroup.Wait(); err != nil {
 		return nil, fmt.Errorf("err group wait: %w", err)
+	}
+
+	// The sweep waits its turn. A long list of selectors is a burst that has some resolvers drop
+	// queries, and where a lost selector is made up for, a lost SPF or DMARC lookup fails the
+	// assessment.
+	recordCollection, unansweredSelectors, err := analyzeDkimSelectors(
+		ctx,
+		domain,
+		config.DkimSelectors,
+		dnsClient,
+		config.KeyBlocklists,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("analyze dkim selectors: %w", err)
+	}
+
+	// The DKIM sweep is many independent lookups rather than one exchange, so it is stamped when the
+	// sweep finished instead of from a DNS context that would only describe the last of them.
+	domainMetadata.DkimData = &domainTypes.DkimData{
+		Observation:         domainTypes.NewObservation(time.Now()),
+		RecordCollection:    recordCollection,
+		UnansweredSelectors: unansweredSelectors,
 	}
 
 	return domainMetadata, nil
@@ -588,9 +591,76 @@ func dkimAnswers(
 	return []string{answer}, nil
 }
 
+// sweepDkimSelectors fetches the TXT records at each selector, in the order the selectors are given,
+// and returns with them the selectors for which no answer could be had.
+//
+// A resolver that limits how fast it is asked drops some of a sweep, so the lookups that failed are
+// made once more when the rest are done. If none succeeded it is not the pace that is at fault, and
+// asking again would only double the wait.
+func sweepDkimSelectors(
+	ctx context.Context,
+	domain string,
+	selectors []string,
+	dnsClient *dnsUtilsClient.Client,
+) ([][]string, []string) {
+	answers := make([][]string, len(selectors))
+	errs := make([]error, len(selectors))
+
+	lookUp := func(pending []int) []int {
+		var errGroup altshiftErrgroup.Group
+		errGroup.SetLimit(dkimLookupConcurrency)
+
+		for _, i := range pending {
+			errGroup.Go(
+				func() error {
+					// Once the context is done, no more is asked, and what was answered is kept.
+					if errs[i] = ctx.Err(); errs[i] == nil {
+						answers[i], errs[i] = dkimAnswers(ctx, domain, selectors[i], dnsClient)
+					}
+
+					return nil
+				},
+			)
+		}
+
+		_ = errGroup.Wait()
+
+		return slices.DeleteFunc(slices.Clone(pending), func(i int) bool { return errs[i] == nil })
+	}
+
+	all := make([]int, len(selectors))
+	for i := range all {
+		all[i] = i
+	}
+
+	failed := lookUp(all)
+	if len(failed) > 0 && len(failed) < len(all) && ctx.Err() == nil {
+		failed = lookUp(failed)
+	}
+
+	var unanswered []string
+	for _, i := range failed {
+		unanswered = append(unanswered, selectors[i])
+
+		// Those never asked for, or given up on, because the caller is gone say nothing by themselves.
+		if ctx.Err() != nil {
+			continue
+		}
+
+		slog.WarnContext(
+			altshiftContext.WithError(ctx, fmt.Errorf("dkim answers: %w", errs[i])),
+			"An error occurred when getting a DKIM record. Skipping the selector.",
+		)
+	}
+
+	return answers, unanswered
+}
+
 // analyzeDkimSelectors probes each candidate selector and analyses whatever
 // records turn up. A selector that fails to resolve is skipped rather than
-// failing the sweep: the selectors are guesses, and most of them miss.
+// failing the sweep: the selectors are guesses, and most of them miss. Those
+// skipped are returned beside the records, since not having been answered is
+// not the same as there being nothing there.
 //
 // A domain with a wildcard record answers for every selector guessed at. That
 // record is reported once, under the selector "*", and a selector is reported
@@ -601,50 +671,21 @@ func analyzeDkimSelectors(
 	dkimSelectors []string,
 	dnsClient *dnsUtilsClient.Client,
 	keyBlocklists []compromised_key.Blocklist,
-) ([]*dkimTypes.RecordWithProblems, error) {
+) ([]*dkimTypes.RecordWithProblems, []string, error) {
 	if len(dkimSelectors) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	if dnsClient == nil {
-		return nil, altshiftErrors.NewWithTrace(nil_error.New("dns client"))
+		return nil, nil, altshiftErrors.NewWithTrace(nil_error.New("dns client"))
 	}
 
 	// The probe goes first in the list, so its result does too.
 	selectors := append([]string{wildcardProbeSelector}, dkimSelectors...)
-	answersBySelector := make([][]string, len(selectors))
+	answersBySelector, unanswered := sweepDkimSelectors(ctx, domain, selectors, dnsClient)
 
-	var errGroup altshiftErrgroup.Group
-	errGroup.SetLimit(dkimLookupConcurrency)
-
-	for i, selector := range selectors {
-		errGroup.Go(
-			func() error {
-				// Once the context is done, report whatever the lookups made so far produced.
-				if ctx.Err() != nil {
-					return nil
-				}
-
-				answers, err := dkimAnswers(ctx, domain, selector, dnsClient)
-				if err != nil {
-					slog.WarnContext(
-						altshiftContext.WithError(ctx, fmt.Errorf("dkim answers: %w", err)),
-						"An error occurred when getting a DKIM record. Skipping the selector.",
-					)
-
-					return nil
-				}
-
-				answersBySelector[i] = answers
-
-				return nil
-			},
-		)
-	}
-
-	if err := errGroup.Wait(); err != nil {
-		return nil, fmt.Errorf("err group wait: %w", err)
-	}
+	// The probe is no selector anyone asked about.
+	unanswered = slices.DeleteFunc(unanswered, func(selector string) bool { return selector == wildcardProbeSelector })
 
 	wildcardAnswers := answersBySelector[0]
 
@@ -672,5 +713,5 @@ func analyzeDkimSelectors(
 		recordCollection = append(recordCollection, records...)
 	}
 
-	return recordCollection, nil
+	return recordCollection, unanswered, nil
 }

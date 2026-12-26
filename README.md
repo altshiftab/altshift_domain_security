@@ -43,6 +43,9 @@ DKIM selectors cannot be enumerated, only guessed at. `security` guesses at some
 which covers many domains, at the ten most common unless given `--common-dkim-selectors`. The old
 keys are at the selectors that were forgotten.
 
+A resolver that limits how fast it is asked leaves some of the lookups unanswered. They are made twice,
+and the selectors still without an answer are named in the result, which is then not a complete one.
+
 ## Compromised keys
 
 The keys Debian's OpenSSL generated between 2006 and 2008 (CVE-2008-0166) are always recognised, at

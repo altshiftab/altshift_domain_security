@@ -31,38 +31,54 @@ func isDkimRecord(answer string) bool {
 	return ok
 }
 
-// publishesPrivateKey reports whether the record holds a private key, or the start of one, in place
-// of its public key.
+// ignoredCharacters are what may be found in the midst of a key in a record: folding whitespace,
+// and the quotes and backslashes that botched escaping leaves.
+var ignoredCharacters = strings.NewReplacer(
+	" ", "", "\t", "", "\r", "", "\n", "", "\"", "", "'", "", "\\", "",
+	// The URL-safe alphabet, read as the standard one.
+	"-", "+", "_", "/",
+)
+
+const (
+	// privateKeyArmor ends the opening and closing lines of a private key in PEM, whichever the
+	// type of the key, as ignoredCharacters leaves it. A note that merely mentions a private key
+	// lacks the dashes.
+	privateKeyArmor = "PRIVATEKEY+++++"
+	// opensshPrivateKey is how base64 has the magic an OpenSSH private key begins with,
+	// "openssh-key-v1".
+	opensshPrivateKey = "b3BlbnNzaC1rZXktdjE"
+)
+
+// privateKeyHeaderSize is how many base64 characters hold everything beginsPrivateKey looks at, for
+// a key of any size that fits in a record.
+const privateKeyHeaderSize = 12
+
+// publishesPrivateKey reports whether the record holds a private key, or the start of one, anywhere
+// in it.
 //
-// Only how the data begins is looked at, rather than having it parsed as a key: one cut short, or
-// too weak for crypto/x509 to accept, has been published all the same.
+// The record is not taken apart into tags to find out. One with a private key in it is seldom
+// otherwise in order, and one that is passed over here is quoted in the report as malformed, key and
+// all. Nor is the data parsed as a key: one cut short, or too weak for crypto/x509 to accept, has
+// been published all the same.
 func publishesPrivateKey(answer string) bool {
-	if strings.Contains(answer, "PRIVATE KEY") {
+	text := ignoredCharacters.Replace(answer)
+
+	if strings.Contains(text, privateKeyArmor) || strings.Contains(text, opensshPrivateKey) {
 		return true
 	}
 
-	value, ok := rawTag(answer, "p")
-	if !ok {
-		return false
+	for i := range len(text) {
+		// A SEQUENCE's tag makes the first character an M, whatever follows.
+		if text[i] == 'M' && beginsPrivateKey(decodeBase64Prefix(text[i:min(i+privateKeyHeaderSize, len(text))])) {
+			return true
+		}
 	}
 
-	return beginsPrivateKey(decodeBase64Prefix(value))
+	return false
 }
 
-// decodeBase64Prefix decodes as much of the value as is base64, ignoring whitespace and the quotes
-// and backslashes that botched escaping leaves in records.
+// decodeBase64Prefix decodes as much of the value, from its start, as is base64.
 func decodeBase64Prefix(value string) []byte {
-	value = strings.Map(
-		func(r rune) rune {
-			if strings.ContainsRune(" \t\r\n\"\\", r) {
-				return -1
-			}
-
-			return r
-		},
-		value,
-	)
-
 	if end := strings.IndexFunc(value, func(r rune) bool { return !isBase64(r) }); end != -1 {
 		value = value[:end]
 	}

@@ -109,7 +109,8 @@ func AnalyzeAnswers(
 	var errs []error
 
 	for _, answer := range answers {
-		if !isDkimRecord(answer) {
+		// A private key is worth reporting however little the rest looks like a record.
+		if !isDkimRecord(answer) && !publishesPrivateKey(answer) {
 			continue
 		}
 

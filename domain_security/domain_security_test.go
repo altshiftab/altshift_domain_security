@@ -29,9 +29,14 @@ import (
 // fakeDNS answers TXT questions from an in-memory map keyed by canonical name.
 type fakeDNS struct {
 	records map[string][]string
-	server  *dns.Server
-	addr    string
-	wg      sync.WaitGroup
+	// failures is how many times a name is to be refused before it is answered, guarded by mutex.
+	failures map[string]int
+	// questions are the names asked for, in order, guarded by mutex.
+	questions []string
+	mutex     sync.Mutex
+	server    *dns.Server
+	addr      string
+	wg        sync.WaitGroup
 }
 
 func newFakeDNS(t *testing.T, records map[string][]string) *fakeDNS {
@@ -90,6 +95,18 @@ func (fake *fakeDNS) handle(writer dns.ResponseWriter, request *dns.Msg) {
 	message.Authoritative = true
 
 	for _, question := range request.Question {
+		fake.mutex.Lock()
+		fake.questions = append(fake.questions, dns.CanonicalName(question.Name))
+		refuse := fake.failures[dns.CanonicalName(question.Name)] > 0
+		if refuse {
+			fake.failures[dns.CanonicalName(question.Name)]--
+		}
+		fake.mutex.Unlock()
+		if refuse {
+			message.Rcode = dns.RcodeServerFailure
+			continue
+		}
+
 		entries, ok := fake.records[dns.CanonicalName(question.Name)]
 		if !ok {
 			// "*" answers for every name that is not listed.
@@ -633,7 +650,7 @@ func TestAnalyzeDkimSelectors(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			records, err := analyzeDkimSelectors(context.Background(), "example.com", testCase.selectors, testCase.dnsClient, nil)
+			records, _, err := analyzeDkimSelectors(context.Background(), "example.com", testCase.selectors, testCase.dnsClient, nil)
 
 			if testCase.wantErr {
 				if err == nil {
@@ -666,7 +683,7 @@ func TestAnalyzeDkimSelectors_BeyondTheConcurrencyLimit(t *testing.T) {
 
 	fake := newFakeDNS(t, records)
 
-	found, err := analyzeDkimSelectors(context.Background(), "example.com", selectors, fake.client(), nil)
+	found, _, err := analyzeDkimSelectors(context.Background(), "example.com", selectors, fake.client(), nil)
 	if err != nil {
 		t.Fatalf("analyzeDkimSelectors() = %v, want nil", err)
 	}
@@ -729,7 +746,7 @@ func TestAnalyzeDkimSelectors_Reports(t *testing.T) {
 
 			fake := newFakeDNS(t, testCase.records)
 
-			records, err := analyzeDkimSelectors(t.Context(), "example.com", []string{"a", "b", "c"}, fake.client(), nil)
+			records, _, err := analyzeDkimSelectors(t.Context(), "example.com", []string{"a", "b", "c"}, fake.client(), nil)
 			if err != nil {
 				t.Fatalf("analyzeDkimSelectors() = %v, want nil", err)
 			}
@@ -742,6 +759,128 @@ func TestAnalyzeDkimSelectors_Reports(t *testing.T) {
 				t.Errorf("analyzeDkimSelectors() reported %q, want %q", got, testCase.expected)
 			}
 		})
+	}
+}
+
+func TestAnalyzeDkimSelectors_FailedLookups(t *testing.T) {
+	t.Parallel()
+
+	const probe = wildcardProbeSelector + "._domainkey.example.com."
+
+	testCases := []struct {
+		name               string
+		failures           map[string]int
+		expected           []string
+		expectedUnanswered []string
+	}{
+		{
+			name:     "a lookup that fails once is made again",
+			failures: map[string]int{"b._domainkey.example.com.": 1},
+			expected: []string{"*", "b"},
+		},
+		{
+			// Without it, each selector would report the wildcard's record as its own.
+			name:     "so is that for the wildcard",
+			failures: map[string]int{probe: 1},
+			expected: []string{"*", "b"},
+		},
+		{
+			name:               "one that keeps failing is owned up to",
+			failures:           map[string]int{"b._domainkey.example.com.": 10},
+			expected:           []string{"*"},
+			expectedUnanswered: []string{"b"},
+		},
+		{
+			name: "a resolver that answers nothing is not asked twice",
+			failures: map[string]int{
+				probe:                       1,
+				"a._domainkey.example.com.": 1,
+				"b._domainkey.example.com.": 1,
+				"c._domainkey.example.com.": 1,
+			},
+			expectedUnanswered: []string{"a", "b", "c"},
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			fake := newFakeDNS(t, map[string][]string{
+				"*":                         {"v=DKIM1; p="},
+				"b._domainkey.example.com.": {weakKeyRecord},
+			})
+			fake.mutex.Lock()
+			fake.failures = testCase.failures
+			fake.mutex.Unlock()
+
+			records, unanswered, err := analyzeDkimSelectors(t.Context(), "example.com", []string{"a", "b", "c"}, fake.client(), nil)
+			if err != nil {
+				t.Fatalf("analyzeDkimSelectors() = %v, want nil", err)
+			}
+
+			var got []string
+			for _, record := range records {
+				got = append(got, record.Record.Selector)
+			}
+			if !slices.Equal(got, testCase.expected) {
+				t.Errorf("records at %q, want %q", got, testCase.expected)
+			}
+			if !slices.Equal(unanswered, testCase.expectedUnanswered) {
+				t.Errorf("unanswered = %q, want %q", unanswered, testCase.expectedUnanswered)
+			}
+		})
+	}
+}
+
+// A sweep has some resolvers drop queries, and a lost SPF or DMARC lookup fails the assessment, so the
+// sweep must not run beside them.
+func TestGetDomainSecurity_SweepComesLast(t *testing.T) {
+	t.Parallel()
+
+	fake := newFakeDNS(t, map[string][]string{
+		"mail.example.com.":        {"v=spf1 include:_spf.example.com -all"},
+		"_spf.example.com.":        {"v=spf1 -all"},
+		"_dmarc.mail.example.com.": {"v=DMARC1; p=reject"},
+	})
+
+	if _, err := GetDomainSecurity(
+		t.Context(),
+		"mail.example.com",
+		domain_security_config.WithDnsClient(fake.client()),
+	); err != nil {
+		t.Fatalf("GetDomainSecurity() = %v, want nil", err)
+	}
+
+	fake.mutex.Lock()
+	defer fake.mutex.Unlock()
+
+	isSelector := func(name string) bool { return strings.Contains(name, "._domainkey.") }
+	first := slices.IndexFunc(fake.questions, isSelector)
+	if first < 3 {
+		t.Fatalf("the first selector was asked for at %d, want it after the other lookups: %q", first, fake.questions)
+	}
+	for _, name := range fake.questions[first:] {
+		if !isSelector(name) {
+			t.Errorf("%q was asked for during the sweep", name)
+		}
+	}
+}
+
+func TestAnalyzeDkimSelectors_CanceledContext(t *testing.T) {
+	t.Parallel()
+
+	fake := newFakeDNS(t, map[string][]string{"*": {weakKeyRecord}})
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	records, unanswered, err := analyzeDkimSelectors(ctx, "example.com", []string{"a", "b"}, fake.client(), nil)
+	if err != nil {
+		t.Fatalf("analyzeDkimSelectors() = %v, want nil", err)
+	}
+	if len(records) != 0 || !slices.Equal(unanswered, []string{"a", "b"}) {
+		t.Errorf("analyzeDkimSelectors() = %d records, %q unanswered, want none and all", len(records), unanswered)
 	}
 }
 
