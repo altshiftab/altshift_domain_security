@@ -559,8 +559,9 @@ func addUnacknowledgedNetworkProblems(
 }
 
 // wildcardProbeSelector is a selector no domain publishes. An answer for it is one the domain gives
-// for every selector.
-const wildcardProbeSelector = "altshift-wildcard-probe"
+// for every selector. The name reaches the servers of the domain that is assessed, so it does not say
+// who is asking.
+const wildcardProbeSelector = "no-such-selector"
 
 // wildcardSelector is what a record published for every selector is reported under.
 const wildcardSelector = "*"
