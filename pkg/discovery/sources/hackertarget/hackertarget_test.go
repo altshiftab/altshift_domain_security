@@ -1,6 +1,7 @@
 package hackertarget
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -11,7 +12,10 @@ import (
 	"testing"
 
 	hackerTargetErrors "github.com/altshiftab/altshift_domain_security/pkg/discovery/sources/hackertarget/errors"
+	altshiftContext "github.com/altshiftab/utils_go/pkg/context"
 	"github.com/altshiftab/utils_go/pkg/http/types/fetch_config"
+	"github.com/altshiftab/utils_go/pkg/log/http_logger"
+	"github.com/altshiftab/utils_go/pkg/log/http_logger/http_logger_config"
 )
 
 // stubTransport answers every request with one canned body, and records the
@@ -176,4 +180,67 @@ func TestQueryReverseIp_Ipv4MappedAddressIsAccepted(t *testing.T) {
 	if got := transport.request.URL.Query().Get("q"); got != "198.51.100.7" {
 		t.Errorf("q = %q, want %q", got, "198.51.100.7")
 	}
+}
+
+// The key goes in the URL, and the caller logs what QueryReverseIp returns.
+func TestTheApiKeyIsNotLogged(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name      string
+		transport roundTripper
+	}{
+		{
+			name: "the request fails",
+			transport: func(*http.Request) (*http.Response, error) {
+				return nil, io.ErrUnexpectedEOF
+			},
+		},
+		{
+			name: "the request is refused",
+			transport: func(request *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusForbidden,
+					Status:     "403 Forbidden",
+					Body:       io.NopCloser(strings.NewReader("refused")),
+					Header:     http.Header{"Content-Type": []string{"text/plain"}},
+					Request:    request,
+				}, nil
+			},
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			option := fetch_config.WithHttpClient(&http.Client{Transport: testCase.transport})
+
+			_, err := QueryReverseIp(t.Context(), net.ParseIP("192.0.2.1"), apiKey, option)
+			if err == nil {
+				t.Fatal("nil error, want one")
+			}
+
+			var log bytes.Buffer
+			logger := http_logger.New(http_logger_config.WithWriter(&log))
+			logger.ErrorContext(altshiftContext.WithError(t.Context(), err), "The source failed.")
+
+			if !strings.Contains(log.String(), "The source failed.") {
+				t.Fatalf("log = %q, want the message", log.String())
+			}
+			for _, text := range []string{log.String(), err.Error()} {
+				if strings.Contains(text, apiKey) {
+					t.Errorf("the API key is in %q", text)
+				}
+			}
+		})
+	}
+}
+
+const apiKey = "0f1e2d3c4b5a" //nolint:gosec // made up
+
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(request *http.Request) (*http.Response, error) {
+	return f(request)
 }

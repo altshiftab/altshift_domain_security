@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 
 	hackerTargetErrors "github.com/altshiftab/altshift_domain_security/pkg/discovery/sources/hackertarget/errors"
@@ -56,7 +57,10 @@ func QueryReverseIp(
 	query.Set("apikey", apiKey)
 	requestUrl := &url.URL{Scheme: "https", Host: reverseIpHost, Path: reverseIpPath, RawQuery: query.Encode()}
 
-	_, responseBody, err := altshiftHttpUtils.Fetch(ctx, requestUrl.String(), fetchOptions...)
+	// Private, as the errors of a fetch otherwise name the whole URL, and the caller logs them.
+	options := slices.Concat(fetchOptions, []fetch_config.Option{fetch_config.WithPrivate(true)})
+
+	_, responseBody, err := altshiftHttpUtils.Fetch(ctx, requestUrl.String(), options...)
 	if err != nil {
 		return nil, altshiftErrors.New(fmt.Errorf("fetch: %w", err), ipv4)
 	}

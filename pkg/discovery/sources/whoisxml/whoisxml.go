@@ -44,7 +44,13 @@ func QueryReverseWhois(
 	// concurrently from one shared option slice, and appending into that
 	// slice's spare capacity would have the queries overwrite one another's
 	// options.
-	options := slices.Concat(fetchOptions, []fetch_config.Option{fetch_config.WithMethod(http.MethodPost)})
+	//
+	// Private, as the errors of a fetch otherwise carry the request body, which holds the API key, and
+	// the caller logs them.
+	options := slices.Concat(
+		fetchOptions,
+		[]fetch_config.Option{fetch_config.WithMethod(http.MethodPost), fetch_config.WithPrivate(true)},
+	)
 
 	_, reverseWhoisResponse, err := altshiftHttpUtils.FetchJsonWithBody[*whoisXmlTypes.ReverseWhoisResponse](
 		ctx,
