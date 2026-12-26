@@ -2,6 +2,7 @@
 package dnssec
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -89,7 +90,8 @@ func publicKey(record *dns.DNSKEY) any {
 }
 
 // rsaModulus reads the modulus of an RSA key as RFC 3110 has it: the length of the exponent, in one
-// byte, or in the two that follow a zero, then the exponent, and the modulus in what remains.
+// byte, or in the two that follow a zero, then the exponent, and the modulus in what remains. It returns
+// nothing for a key without an exponent or whose modulus is zero.
 func rsaModulus(data []byte) []byte {
 	if len(data) == 0 {
 		return nil
@@ -107,11 +109,11 @@ func rsaModulus(data []byte) []byte {
 		data = data[2:]
 	}
 
-	if len(data) < exponentLength {
+	if exponentLength == 0 || len(data) < exponentLength {
 		return nil
 	}
 
-	return data[exponentLength:]
+	return bytes.TrimLeft(data[exponentLength:], "\x00")
 }
 
 // ecdsaPublicKey reads the two coordinates of a point, one after the other, as RFC 6605 has them. It

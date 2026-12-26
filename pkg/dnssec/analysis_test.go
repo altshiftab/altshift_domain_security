@@ -52,6 +52,13 @@ func rsaKeyData(exponentLength []byte, exponent []byte, modulus []byte) string {
 	return base64.StdEncoding.EncodeToString(slices.Concat(exponentLength, exponent, modulus))
 }
 
+// everyKey is a blocklist of every key there is, so what it does not report was never looked up.
+type everyKey struct{}
+
+func (everyKey) Lookup([sha256.Size]byte) (string, bool) {
+	return "a test list", true
+}
+
 // hashList is a blocklist of the hashes it holds.
 type hashList [][sha256.Size]byte
 
@@ -140,12 +147,14 @@ func TestAnalyze(t *testing.T) {
 				key(zoneFlags, dns.RSASHA256, base64.StdEncoding.EncodeToString([]byte{0, 1})),
 				key(zoneFlags, dns.RSASHA256, base64.StdEncoding.EncodeToString([]byte{3, 1, 0})),
 				key(zoneFlags, dns.RSASHA256, base64.StdEncoding.EncodeToString([]byte{3, 1, 0, 1})),
+				key(zoneFlags, dns.RSASHA256, base64.StdEncoding.EncodeToString([]byte{0, 0, 0, 0xab, 0xcd})),
+				key(zoneFlags, dns.RSASHA256, base64.StdEncoding.EncodeToString([]byte{1, 3, 0, 0, 0})),
 				key(zoneFlags, dns.ECDSAP256SHA256, ""),
 				key(zoneFlags, dns.ECDSAP256SHA256, rfc8080),
 				key(zoneFlags, dns.ECDSAP256SHA256, base64.StdEncoding.EncodeToString(slices.Repeat([]byte{1}, 64))),
 				key(zoneFlags, dns.ED25519, rfc6605P256),
 			},
-			blocklists: []compromised_key.Blocklist{known},
+			blocklists: []compromised_key.Blocklist{everyKey{}},
 		},
 	}
 
