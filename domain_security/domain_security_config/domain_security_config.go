@@ -70,8 +70,8 @@ type Config struct {
 	AllowedNetworks []*net.IPNet
 	DkimSelectors   []string
 	// KeyBlocklists are consulted, beyond the list of Debian's weak OpenSSL keys
-	// that always is, for whether a DKIM key is one others hold the private half
-	// of.
+	// that always is, for whether a DKIM or DNSSEC key is one others hold the
+	// private half of.
 	KeyBlocklists []compromised_key.Blocklist
 }
 
@@ -114,8 +114,8 @@ func WithDkimSelectors(dkimSelectors ...string) Option {
 	}
 }
 
-// WithKeyBlocklists adds lists of compromised keys to look DKIM keys up in, such
-// as the one compromised_key.LoadBadkeys reads.
+// WithKeyBlocklists adds lists of compromised keys to look DKIM and DNSSEC keys
+// up in, such as the one compromised_key.LoadBadkeys reads.
 func WithKeyBlocklists(keyBlocklists ...compromised_key.Blocklist) Option {
 	return func(config *Config) {
 		config.KeyBlocklists = keyBlocklists

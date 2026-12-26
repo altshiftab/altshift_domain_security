@@ -8,4 +8,5 @@ const (
 	ShortRsaKeyLength    = "short_rsa_key_length"
 	PrivateKeyPublished  = "private_key_published"
 	CompromisedKey       = "compromised_key"
+	Sha256NotAccepted    = "sha256_not_accepted"
 )

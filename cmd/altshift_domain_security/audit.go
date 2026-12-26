@@ -48,9 +48,12 @@ type auditConfig struct {
 // "not established" is a distinct answer from "no": a subdomain has no DNSSEC
 // delegation or registration of its own, so neither is looked up for one.
 type domainReport struct {
-	Domain        string   `json:"domain"`
-	DnssecCovered *bool    `json:"dnssec_covered,omitzero"`
-	DmarcCovered  *bool    `json:"dmarc_covered,omitzero"`
+	Domain        string `json:"domain"`
+	DnssecCovered *bool  `json:"dnssec_covered,omitzero"`
+	DmarcCovered  *bool  `json:"dmarc_covered,omitzero"`
+	// LocksKnown is whether the registry said which locks the domain has. Without
+	// it, that none are listed says nothing: .se, for one, has no RDAP server to ask.
+	LocksKnown    bool     `json:"locks_known"`
 	RegistryLocks []string `json:"registry_locks,omitzero"`
 	ClientLocks   []string `json:"client_locks,omitzero"`
 	// UnansweredDkimSelectors are those the resolver gave no answer for, where
@@ -215,6 +218,7 @@ func assessOne(
 	if dkimData := metadata.DkimData; dkimData != nil {
 		domainResult.UnansweredDkimSelectors = dkimData.UnansweredSelectors
 	}
+	domainResult.LocksKnown = metadata.WhoisData.AnyLockKnown()
 	domainResult.RegistryLocks, domainResult.ClientLocks = domainLocks(metadata.WhoisData)
 
 	for _, finding := range report.Collect(domainName, metadata) {
@@ -275,7 +279,11 @@ func domainLocks(whoisData *domainTypes.WhoisData) ([]string, []string) {
 
 // formatLocks renders both parties' locks, naming which is which so a reader
 // can tell a paid registry lock from an ordinary registrar one.
-func formatLocks(registry []string, client []string) string {
+func formatLocks(known bool, registry []string, client []string) string {
+	if !known {
+		return "-"
+	}
+
 	var parts []string
 	if len(registry) > 0 {
 		parts = append(parts, "registry:"+strings.Join(registry, ","))
@@ -329,7 +337,7 @@ func writeAuditText(writer io.Writer, auditResult *auditReport) error {
 			"  dnssec %s · dmarc %s · locks %s\n",
 			coverage(domainResult.DnssecCovered),
 			coverage(domainResult.DmarcCovered),
-			formatLocks(domainResult.RegistryLocks, domainResult.ClientLocks),
+			formatLocks(domainResult.LocksKnown, domainResult.RegistryLocks, domainResult.ClientLocks),
 		)
 
 		if count := len(domainResult.UnansweredDkimSelectors); count > 0 {

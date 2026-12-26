@@ -11,6 +11,7 @@ import (
 
 	dkimMappings "github.com/altshiftab/altshift_domain_security/pkg/dkim/rule_id_mappings"
 	dmarcMappings "github.com/altshiftab/altshift_domain_security/pkg/dmarc/rule_id_mappings"
+	dnssecMappings "github.com/altshiftab/altshift_domain_security/pkg/dnssec/rule_id_mappings"
 	spfMappings "github.com/altshiftab/altshift_domain_security/pkg/spf/rule_id_mappings"
 )
 
@@ -94,6 +95,13 @@ func TestEveryRuleIsTitledByItsRecord(t *testing.T) {
 			titles:       dkimMappings.RuleIdToTitle,
 			descriptions: dkimMappings.RuleIdToDescription,
 			severities:   dkimMappings.RuleIdToSeverity,
+		},
+		{
+			name:         "DNSSEC",
+			ruleIdPath:   filepath.Join("..", "pkg", "dnssec", "rule_id", "rule_id.go"),
+			titles:       dnssecMappings.RuleIdToTitle,
+			descriptions: dnssecMappings.RuleIdToDescription,
+			severities:   dnssecMappings.RuleIdToSeverity,
 		},
 	}
 

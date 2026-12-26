@@ -168,6 +168,17 @@ func Collect(domainName string, metadata *domainTypes.Metadata) []*Finding {
 				&Finding{Domain: domainName, Source: SourceDnssec, Problem: dnssecNotCoveredProblem()},
 			)
 		}
+
+		for _, problem := range dnssecData.Problems {
+			if problem == nil {
+				continue
+			}
+
+			findings = append(
+				findings,
+				&Finding{Domain: domainName, Source: SourceDnssec, Problem: problem},
+			)
+		}
 	}
 
 	// A WHOIS query that failed leaves every lock unset, which is not the same

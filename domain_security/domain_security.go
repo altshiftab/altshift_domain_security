@@ -19,6 +19,7 @@ import (
 	"github.com/altshiftab/altshift_domain_security/pkg/dkim"
 	"github.com/altshiftab/altshift_domain_security/pkg/dmarc"
 	dmarcRuleId "github.com/altshiftab/altshift_domain_security/pkg/dmarc/rule_id"
+	"github.com/altshiftab/altshift_domain_security/pkg/dnssec"
 	"github.com/altshiftab/altshift_domain_security/pkg/spf"
 	spfRuleId "github.com/altshiftab/altshift_domain_security/pkg/spf/rule_id"
 	dkimTypes "github.com/altshiftab/altshift_domain_security/types/dkim"
@@ -107,8 +108,8 @@ func networkCovered(allowed []netip.Prefix, observed netip.Prefix) bool {
 	return false
 }
 
-// gatherDnssec reports whether the zone is signed, or nil when that could not
-// be established.
+// gatherDnssec reports whether the zone is signed, and what is wrong with the
+// keys it is signed with, or nil when that could not be established.
 //
 // A failure here is not allowed to cost the rest of the assessment. Resolvers
 // differ in what they will answer a DNSSEC probe with - a stub resolver may
@@ -119,15 +120,16 @@ func gatherDnssec(
 	ctx context.Context,
 	domain string,
 	dnsClient *dnsUtilsClient.Client,
+	keyBlocklists []compromised_key.Blocklist,
 ) *domainTypes.DnssecData {
 	ctxWithDns := dnsUtilsContext.WithDnsContext(ctx)
 
-	supportsDnssec, err := dnsClient.SupportsDnssec(ctxWithDns, domain)
+	keys, err := dnsClient.GetDnskeyRecords(ctxWithDns, domain)
 	if err != nil {
 		slog.WarnContext(
 			altshiftContext.WithError(
 				ctxWithDns,
-				altshiftErrors.New(fmt.Errorf("supports dnssec: %w", err), domain, dnsClient),
+				altshiftErrors.New(fmt.Errorf("get dnskey records: %w", err), domain, dnsClient),
 			),
 			"An error occurred when checking for DNSSEC. Continuing without DNSSEC data.",
 		)
@@ -145,9 +147,12 @@ func gatherDnssec(
 		return nil
 	}
 
+	covered := len(keys) != 0
+
 	return &domainTypes.DnssecData{
 		Observation: domainTypes.NewObservation(lastObserved),
-		Covered:     &supportsDnssec,
+		Covered:     &covered,
+		Problems:    dnssec.Analyze(keys, keyBlocklists...),
 	}
 }
 
@@ -370,7 +375,7 @@ func GetDomainSecurity(
 	if parts.Subdomain == "" {
 		errGroup.Go(
 			func() error {
-				domainMetadata.DnssecData = gatherDnssec(errGroupCtx, domain, dnsClient)
+				domainMetadata.DnssecData = gatherDnssec(errGroupCtx, domain, dnsClient, config.KeyBlocklists)
 
 				return nil
 			},

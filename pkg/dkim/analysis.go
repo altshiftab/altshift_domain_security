@@ -4,6 +4,7 @@ import (
 	"crypto/rsa"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/altshiftab/altshift_domain_security/pkg/compromised_key"
@@ -62,6 +63,18 @@ func Analyze(record *altshiftDkim.Record, blocklists ...compromised_key.Blocklis
 		problem := MakeRuleIdProblem(rule_id.CompromisedKey)
 		problem.Details = fmt.Sprintf("Known from: %s.", source)
 		problems = append(problems, problem)
+	}
+
+	if algorithms := record.AcceptableHashAlgorithms; key != nil && len(algorithms) != 0 {
+		acceptsSha256 := slices.ContainsFunc(
+			algorithms,
+			func(algorithm string) bool { return strings.EqualFold(algorithm, "sha256") },
+		)
+		if !acceptsSha256 {
+			problem := MakeRuleIdProblem(rule_id.Sha256NotAccepted)
+			problem.Details = fmt.Sprintf("Allowed hash algorithms: %s.", strings.Join(algorithms, ", "))
+			problems = append(problems, problem)
+		}
 	}
 
 	// The record only claims the key is RSA - k= is self-reported, and defaults to rsa when absent -

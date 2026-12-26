@@ -145,7 +145,7 @@ func newBadkeysBlocklistOption(path *string) option.Option {
 	return option.WithMetavar(
 		option.NewStringOption(
 			0, "badkeys-blocklist",
-			"A decompressed badkeys blocklist.dat to look DKIM keys up in, as badkeys --update-bl "+
+			"A decompressed badkeys blocklist.dat to look DKIM and DNSSEC keys up in, as badkeys --update-bl "+
 				"leaves in ~/.cache/badkeys. Debian's weak OpenSSL keys of 1024 and 2048 "+
 				"bits are recognised without it.",
 			false, path,

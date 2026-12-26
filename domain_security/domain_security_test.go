@@ -14,8 +14,10 @@ import (
 	"time"
 
 	"github.com/altshiftab/altshift_domain_security/domain_security/domain_security_config"
+	"github.com/altshiftab/altshift_domain_security/pkg/compromised_key"
 	dkimRuleId "github.com/altshiftab/altshift_domain_security/pkg/dkim/rule_id"
 	dmarcRuleId "github.com/altshiftab/altshift_domain_security/pkg/dmarc/rule_id"
+	dnssecRuleId "github.com/altshiftab/altshift_domain_security/pkg/dnssec/rule_id"
 	spfRuleId "github.com/altshiftab/altshift_domain_security/pkg/spf/rule_id"
 	problemTypes "github.com/altshiftab/altshift_domain_security/types/problem"
 	spfTypes "github.com/altshiftab/altshift_domain_security/types/spf"
@@ -969,8 +971,8 @@ func newDnssecDns(t *testing.T, rcode int, answerWithKey bool) *dnsUtilsClient.C
 						},
 						Flags:     257,
 						Protocol:  3,
-						Algorithm: 13,
-						PublicKey: "AwEAAQ==",
+						Algorithm: 8,
+						PublicKey: "AwEAAQE=",
 					},
 				)
 			}
@@ -1048,6 +1050,7 @@ func TestGatherDnssec(t *testing.T) {
 				t.Context(),
 				"example.com",
 				newDnssecDns(t, testCase.rcode, testCase.answerWithKey),
+				nil,
 			)
 
 			if !testCase.expectData {
@@ -1076,10 +1079,39 @@ func TestGatherDnssec(t *testing.T) {
 	}
 }
 
+type everyKey struct{}
+
+func (everyKey) Lookup([sha256.Size]byte) (string, bool) {
+	return "a list of every key", true
+}
+
+// The keys the zone is signed with are looked up in the lists the caller gave.
+func TestGatherDnssec_CompromisedKey(t *testing.T) {
+	t.Parallel()
+
+	dnssecData := gatherDnssec(
+		t.Context(),
+		"example.com",
+		newDnssecDns(t, dns.RcodeSuccess, true),
+		[]compromised_key.Blocklist{everyKey{}},
+	)
+	if dnssecData == nil {
+		t.Fatal("gatherDnssec() = nil, want data")
+	}
+
+	if count := len(dnssecData.Problems); count != 1 {
+		t.Fatalf("gatherDnssec() = %d problems, want 1", count)
+	}
+	if problem := dnssecData.Problems[0]; problem.Id != dnssecRuleId.CompromisedKey ||
+		!strings.Contains(problem.Details, "a list of every key") {
+		t.Errorf("gatherDnssec() problem = %+v, want a compromised key", problem)
+	}
+}
+
 func TestGatherDnssec_NilDnsClient(t *testing.T) {
 	t.Parallel()
 
-	if dnssecData := gatherDnssec(t.Context(), "example.com", nil); dnssecData != nil {
+	if dnssecData := gatherDnssec(t.Context(), "example.com", nil, nil); dnssecData != nil {
 		t.Errorf("gatherDnssec() = %+v, want nil", dnssecData)
 	}
 }

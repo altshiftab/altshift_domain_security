@@ -20,6 +20,7 @@ Everything a forged message would have to get past, and all of it from DNS:
 | `pkg/spf` | Does the domain say who may send for it, and is what it says sound? |
 | `pkg/dkim` | Are the keys it signs with published, are they strong enough to mean anything, and does anyone else hold them? |
 | `pkg/compromised_key` | Is a key one whose private half is publicly known? |
+| `pkg/dnssec` | Does anyone else hold the keys the zone is signed with? |
 | `pkg/dmarc` | What does it tell a receiver to do when the answer is no, and does anyone hear about it? |
 | `pkg/report` | The above, collected into findings with a source, a severity and a description |
 | `pkg/discovery` | Which other domains a registration record or a reverse lookup associates with this one |
@@ -47,6 +48,9 @@ A resolver that limits how fast it is asked leaves some of the lookups unanswere
 and the selectors still without an answer are named in the result, which is then not a complete one.
 
 ## Compromised keys
+
+The keys DKIM records publish and those the zone is signed with are looked up among the ones whose
+private half is publicly known.
 
 The keys Debian's OpenSSL generated between 2006 and 2008 (CVE-2008-0166) are always recognised, at
 1024 and 2048 bits: the hashes of all 786,432 are embedded, 6 MB of them. `cmd/debian_openssl_keys`

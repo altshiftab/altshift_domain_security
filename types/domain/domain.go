@@ -118,6 +118,9 @@ type DkimData struct {
 type DnssecData struct {
 	Observation
 	Covered *bool `json:"covered"`
+	// Problems are those of the keys the zone is signed with. That a zone is not signed at all is
+	// what Covered says.
+	Problems []*problemTypes.Problem `json:"problems" jsonschema:"problems,minitems:0"`
 }
 
 // WhoisData records the EPP status codes that lock a domain against being moved

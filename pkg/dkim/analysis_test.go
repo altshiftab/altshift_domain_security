@@ -56,6 +56,10 @@ func TestAnalyze(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name:  "a revoked key that would not have allowed sha-256",
+			input: &altshiftDkim.Record{AcceptableHashAlgorithms: []string{"sha1"}},
+		},
+		{
 			name: "bad record",
 			input: &altshiftDkim.Record{
 				KeyType:       "rsa",
@@ -104,6 +108,58 @@ func TestAnalyze(t *testing.T) {
 			expected := testCase.expected
 			if diff := altshiftTestingCmp.Diff(expected, dkimRecord); diff != "" {
 				t.Fatalf("struct mismatch (-expected +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestAnalyze_HashAlgorithms(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name            string
+		record          string
+		expectedDetails string
+	}{
+		{name: "no h tag allows any", record: "v=DKIM1; k=ed25519; p="},
+		{name: "sha-256 alone", record: "v=DKIM1; h=sha256; k=ed25519; p="},
+		{name: "sha-256 beside sha-1", record: "v=DKIM1; h=sha1:sha256; k=ed25519; p="},
+		{name: "in upper case, and spaced", record: "v=DKIM1; h=sha1 : SHA256; k=ed25519; p="},
+		{name: "sha-1 alone", record: "v=DKIM1; h=sha1; k=ed25519; p=", expectedDetails: "Allowed hash algorithms: sha1."},
+		{
+			name:            "sha-1 and one there is not",
+			record:          "v=DKIM1; h=sha1:sha2; k=ed25519; p=",
+			expectedDetails: "Allowed hash algorithms: sha1, sha2.",
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			record, err := altshiftDkim.ParseRecord([]byte(testCase.record + "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="))
+			if err != nil {
+				t.Fatalf("parse record: %v", err)
+			}
+
+			problems, err := Analyze(record)
+			if err != nil {
+				t.Fatalf("Analyze() error = %v", err)
+			}
+
+			if testCase.expectedDetails == "" {
+				if len(problems) != 0 {
+					t.Errorf("Analyze() = %v, want no problems", problems)
+				}
+
+				return
+			}
+
+			if len(problems) != 1 {
+				t.Fatalf("Analyze() = %d problems, want 1", len(problems))
+			}
+			if problem := problems[0]; problem.Id != rule_id.Sha256NotAccepted || problem.Details != testCase.expectedDetails {
+				t.Errorf("Analyze() = %q, %q, want %q, %q", problem.Id, problem.Details, rule_id.Sha256NotAccepted, testCase.expectedDetails)
 			}
 		})
 	}

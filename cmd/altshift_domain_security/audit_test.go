@@ -164,11 +164,13 @@ func TestFormatLocks(t *testing.T) {
 
 	testCases := []struct {
 		name     string
+		unknown  bool
 		registry []string
 		client   []string
 		expected string
 	}{
 		{name: "none", expected: "none"},
+		{name: "never read", unknown: true, expected: "-"},
 		{name: "registry only", registry: []string{"transfer"}, expected: "registry:transfer"},
 		{
 			name:     "client only",
@@ -187,7 +189,7 @@ func TestFormatLocks(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			if got := formatLocks(testCase.registry, testCase.client); got != testCase.expected {
+			if got := formatLocks(!testCase.unknown, testCase.registry, testCase.client); got != testCase.expected {
 				t.Errorf("formatLocks() = %q, want %q", got, testCase.expected)
 			}
 		})
@@ -319,6 +321,7 @@ func TestWriteAuditText(t *testing.T) {
 				Domain:        "clean.example.com",
 				DnssecCovered: ptr(true),
 				DmarcCovered:  ptr(true),
+				LocksKnown:    true,
 				RegistryLocks: []string{"transfer"},
 				ClientLocks:   []string{"update"},
 				Findings:      []*report.Finding{},

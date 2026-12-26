@@ -91,6 +91,16 @@ func TestCollect(t *testing.T) {
 			expectedIds: []string{RuleIdDnssecNotCovered},
 		},
 		{
+			name: "a signed zone with a problem",
+			metadata: &domainTypes.Metadata{
+				DnssecData: &domainTypes.DnssecData{
+					Covered:  ptr(true),
+					Problems: []*problemTypes.Problem{nil, problem("compromised_key", problemTypes.SeverityHigh)},
+				},
+			},
+			expectedIds: []string{"compromised_key"},
+		},
+		{
 			name: "a signed zone does not",
 			metadata: &domainTypes.Metadata{
 				DnssecData: &domainTypes.DnssecData{Covered: ptr(true)},

@@ -126,6 +126,12 @@ func TestKeyHash(t *testing.T) {
 		t.Fatalf("ecdsa generate key: %v", err)
 	}
 
+	ecPoint, err := ecKey.PublicKey.Bytes()
+	if err != nil {
+		t.Fatalf("ecdsa public key bytes: %v", err)
+	}
+	ecX := bytes.TrimLeft(ecPoint[1:33], "\x00")
+
 	leadingZero := make(ed25519.PublicKey, ed25519.PublicKeySize)
 	for i := 1; i < len(leadingZero); i++ {
 		leadingZero[i] = byte(i)
@@ -141,7 +147,10 @@ func TestKeyHash(t *testing.T) {
 		// badkeys reads the key as an integer, which drops the zero.
 		{name: "ed25519 with a leading zero", key: leadingZero, hashed: leadingZero[1:], expected: true},
 		{name: "a short ed25519 key", key: ed25519.PublicKey{1, 2}},
-		{name: "ecdsa", key: &ecKey.PublicKey},
+		// Of the point, badkeys takes x alone.
+		{name: "ecdsa", key: &ecKey.PublicKey, hashed: ecX, expected: true},
+		{name: "a nil ecdsa key", key: (*ecdsa.PublicKey)(nil)},
+		{name: "an ecdsa key without a curve", key: &ecdsa.PublicKey{}},
 		{name: "nil"},
 		{name: "a nil rsa key", key: (*rsa.PublicKey)(nil)},
 		{name: "an rsa key without a modulus", key: &rsa.PublicKey{}},
