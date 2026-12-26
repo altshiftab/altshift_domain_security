@@ -5,13 +5,17 @@ import (
 	"strings"
 )
 
+// tagPadding is what may surround a tag's name or value: whitespace, and the quotes and backslashes
+// of botched escaping.
+const tagPadding = " \t\r\n\"'\\"
+
 // rawTag finds a tag's value in a record without requiring that the record be valid, which the
 // records asked about here often are not. It reports the first of the tag when there are several.
 func rawTag(answer string, name string) (string, bool) {
 	for _, tag := range strings.Split(answer, ";") {
 		tagName, value, ok := strings.Cut(tag, "=")
-		if ok && strings.EqualFold(strings.Trim(tagName, " \t\r\n\"\\"), name) {
-			return strings.TrimSpace(value), true
+		if ok && strings.EqualFold(strings.Trim(tagName, tagPadding), name) {
+			return strings.Trim(value, tagPadding), true
 		}
 	}
 
