@@ -13,6 +13,7 @@ import (
 
 	"github.com/altshiftab/altshift_domain_security/domain_security"
 	"github.com/altshiftab/altshift_domain_security/domain_security/domain_security_config"
+	"github.com/altshiftab/altshift_domain_security/pkg/compromised_key"
 	"github.com/altshiftab/altshift_domain_security/pkg/discovery"
 	"github.com/altshiftab/altshift_domain_security/pkg/discovery/discovery_config"
 	"github.com/altshiftab/altshift_domain_security/pkg/report"
@@ -37,6 +38,7 @@ type auditConfig struct {
 	HackerTargetApiKey string
 	Historical         bool
 	DkimSelectors      []string
+	KeyBlocklists      []compromised_key.Blocklist
 	AllowedNetworks    []*net.IPNet
 	Concurrency        int
 	MinSeverity        string
@@ -116,6 +118,7 @@ func runAudit(ctx context.Context, config *auditConfig) (*auditReport, error) {
 	securityOptions := []domain_security_config.Option{
 		domain_security_config.WithDnsClient(config.DnsClient),
 		domain_security_config.WithAllowedNetworks(config.AllowedNetworks...),
+		domain_security_config.WithKeyBlocklists(config.KeyBlocklists...),
 	}
 	if len(config.DkimSelectors) > 0 {
 		securityOptions = append(securityOptions, domain_security_config.WithDkimSelectors(config.DkimSelectors...))

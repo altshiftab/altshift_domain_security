@@ -15,6 +15,7 @@ import (
 
 	"github.com/altshiftab/altshift_domain_security/domain_security"
 	"github.com/altshiftab/altshift_domain_security/domain_security/domain_security_config"
+	"github.com/altshiftab/altshift_domain_security/pkg/compromised_key"
 	"github.com/altshiftab/altshift_domain_security/pkg/discovery"
 	"github.com/altshiftab/altshift_domain_security/pkg/discovery/discovery_config"
 	domainTypes "github.com/altshiftab/altshift_domain_security/types/domain"
@@ -138,6 +139,49 @@ func parseList(listString string) []string {
 	return values
 }
 
+// newBadkeysBlocklistOption declares the option both assessing commands take a
+// badkeys blocklist through.
+func newBadkeysBlocklistOption(path *string) option.Option {
+	return option.WithMetavar(
+		option.NewStringOption(
+			0, "badkeys-blocklist",
+			"A decompressed badkeys blocklist.dat to look DKIM keys up in, as badkeys --update-bl "+
+				"leaves in ~/.cache/badkeys. Debian's weak OpenSSL keys are recognised without it.",
+			false, path,
+		),
+		"PATH",
+	)
+}
+
+// loadKeyBlocklists reads the blocklist at path, or nothing when none was given.
+func loadKeyBlocklists(path string) ([]compromised_key.Blocklist, error) {
+	if path == "" {
+		return nil, nil
+	}
+
+	badkeys, err := compromised_key.LoadBadkeys(path)
+	if err != nil {
+		return nil, fmt.Errorf("load badkeys: %w", err)
+	}
+
+	return []compromised_key.Blocklist{badkeys}, nil
+}
+
+// chooseDkimSelectors settles which selectors a run probes: the ones listed, or
+// the long list when common is set. Nothing means the library's own default.
+func chooseDkimSelectors(list string, common bool) ([]string, error) {
+	if selectors := parseList(list); len(selectors) > 0 || !common {
+		return selectors, nil
+	}
+
+	selectors, err := domain_security_config.CommonDkimSelectors()
+	if err != nil {
+		return nil, fmt.Errorf("common dkim selectors: %w", err)
+	}
+
+	return selectors, nil
+}
+
 // writeJson writes the result to stdout, indented: the output is read by a
 // person as often as it is piped into something.
 func writeJson(value any) error {
@@ -171,6 +215,7 @@ func main() {
 	var securityDnsServer string
 	var securityDkimSelectors string
 	var securityAllowedNetworks string
+	var securityBadkeysBlocklist string
 
 	securityCommand := newCommand(
 		&argument_parser.Parser{
@@ -195,12 +240,13 @@ func main() {
 					option.NewStringOption(
 						0, "dkim-selectors",
 						"A comma-separated list of DKIM selectors to probe. DKIM offers no way to "+
-							"enumerate them, so they can only be guessed at; defaults to a short "+
-							"list covering the common providers.",
+							"enumerate them, so they can only be guessed at; defaults to a long "+
+							"list of the names in common use.",
 						false, &securityDkimSelectors,
 					),
 					"SELECTORS",
 				),
+				newBadkeysBlocklistOption(&securityBadkeysBlocklist),
 				option.WithMetavar(
 					option.NewStringOption(
 						0, "allowed-networks",
@@ -271,14 +317,35 @@ func main() {
 	var auditHackerTargetApiKey string
 	var auditHistorical bool
 	var auditDkimSelectors string
+	var auditCommonDkimSelectors bool
+	var auditBadkeysBlocklist string
 	var auditAllowedNetworks string
 	var auditMinSeverity string
 	var auditConcurrency int
 	var auditJson bool
 
+	auditDkimSelectorsOption := option.WithMetavar(
+		option.NewStringOption(
+			0, "dkim-selectors",
+			"A comma-separated list of DKIM selectors to probe. Defaults to a short list covering "+
+				"the common providers.",
+			false, &auditDkimSelectors,
+		),
+		"SELECTORS",
+	)
+	auditCommonDkimSelectorsOption := option.NewBoolOption(
+		0, "common-dkim-selectors",
+		"Probe the long list of DKIM selectors that the security command does, which finds keys "+
+			"left at forgotten selectors, at some 190 lookups per domain.",
+		false, &auditCommonDkimSelectors,
+	)
+
 	auditCommand := newCommand(
 		&argument_parser.Parser{
 			Command: "audit",
+			ExclusiveGroups: []*argument_parser.ExclusiveGroup{
+				{Options: []option.Option{auditDkimSelectorsOption, auditCommonDkimSelectorsOption}},
+			},
 			Description: "Discover the domains belonging to the same owner as a domain, assess every " +
 				"one of them, and report what is wrong. Without an API key for a discovery source, " +
 				"only the given domain is assessed.",
@@ -318,14 +385,9 @@ func main() {
 					"Search registrations as they once were rather than as they stand now.",
 					false, &auditHistorical,
 				),
-				option.WithMetavar(
-					option.NewStringOption(
-						0, "dkim-selectors",
-						"A comma-separated list of DKIM selectors to probe.",
-						false, &auditDkimSelectors,
-					),
-					"SELECTORS",
-				),
+				auditDkimSelectorsOption,
+				auditCommonDkimSelectorsOption,
+				newBadkeysBlocklistOption(&auditBadkeysBlocklist),
 				option.WithMetavar(
 					option.NewStringOption(
 						0, "allowed-networks",
@@ -417,6 +479,22 @@ func main() {
 			)
 		}
 
+		dkimSelectors, err := chooseDkimSelectors(auditDkimSelectors, auditCommonDkimSelectors)
+		if err != nil {
+			logger.FatalWithExitingMessage(
+				"An error occurred when choosing the DKIM selectors.",
+				fmt.Errorf("choose dkim selectors: %w", err),
+			)
+		}
+
+		keyBlocklists, err := loadKeyBlocklists(auditBadkeysBlocklist)
+		if err != nil {
+			logger.FatalWithExitingMessage(
+				"An error occurred when reading the badkeys blocklist.",
+				fmt.Errorf("load key blocklists: %w", err),
+			)
+		}
+
 		auditResult, err := runAudit(
 			ctx,
 			&auditConfig{
@@ -425,7 +503,8 @@ func main() {
 				WhoisXmlApiKey:     auditWhoisXmlApiKey,
 				HackerTargetApiKey: auditHackerTargetApiKey,
 				Historical:         auditHistorical,
-				DkimSelectors:      parseList(auditDkimSelectors),
+				DkimSelectors:      dkimSelectors,
+				KeyBlocklists:      keyBlocklists,
 				AllowedNetworks:    allowedNetworks,
 				Concurrency:        auditConcurrency,
 				MinSeverity:        auditMinSeverity,
@@ -468,14 +547,29 @@ func main() {
 			)
 		}
 
+		dkimSelectors, err := chooseDkimSelectors(securityDkimSelectors, true)
+		if err != nil {
+			logger.FatalWithExitingMessage(
+				"An error occurred when choosing the DKIM selectors.",
+				fmt.Errorf("choose dkim selectors: %w", err),
+			)
+		}
+
+		keyBlocklists, err := loadKeyBlocklists(securityBadkeysBlocklist)
+		if err != nil {
+			logger.FatalWithExitingMessage(
+				"An error occurred when reading the badkeys blocklist.",
+				fmt.Errorf("load key blocklists: %w", err),
+			)
+		}
+
 		options := []domain_security_config.Option{
 			domain_security_config.WithDnsClient(
 				securityDnsServerClient,
 			),
 			domain_security_config.WithAllowedNetworks(allowedNetworks...),
-		}
-		if dkimSelectors := parseList(securityDkimSelectors); len(dkimSelectors) > 0 {
-			options = append(options, domain_security_config.WithDkimSelectors(dkimSelectors...))
+			domain_security_config.WithDkimSelectors(dkimSelectors...),
+			domain_security_config.WithKeyBlocklists(keyBlocklists...),
 		}
 
 		metadata, err := domain_security.GetDomainSecurity(ctx, securityDomain, options...)

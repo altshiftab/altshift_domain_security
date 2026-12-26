@@ -10,11 +10,12 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/altshiftab/altshift_domain_security/domain_security/domain_security_config"
+	"github.com/altshiftab/altshift_domain_security/pkg/compromised_key"
 	"github.com/altshiftab/altshift_domain_security/pkg/dkim"
 	"github.com/altshiftab/altshift_domain_security/pkg/dmarc"
 	dmarcRuleId "github.com/altshiftab/altshift_domain_security/pkg/dmarc/rule_id"
@@ -35,9 +36,8 @@ import (
 	altshiftErrors "github.com/altshiftab/utils_go/pkg/errors"
 	"github.com/altshiftab/utils_go/pkg/errors/types/nil_error"
 	"github.com/altshiftab/utils_go/pkg/net/types/domain_parts"
+	altshiftErrgroup "github.com/altshiftab/utils_go/pkg/sync/errgroup"
 	altshiftUtils "github.com/altshiftab/utils_go/pkg/utils"
-	"golang.org/x/sync/errgroup"
-	"golang.org/x/sync/semaphore"
 )
 
 // dkimLookupConcurrency bounds the selector guesses in flight at once. The
@@ -365,7 +365,7 @@ func GetDomainSecurity(
 
 	domainMetadata := &domainTypes.Metadata{}
 
-	errGroup, errGroupCtx := errgroup.WithContext(ctx)
+	errGroup, errGroupCtx := altshiftErrgroup.WithContext(ctx)
 
 	if parts.Subdomain == "" {
 		errGroup.Go(
@@ -477,7 +477,7 @@ func GetDomainSecurity(
 
 	errGroup.Go(
 		func() error {
-			recordCollection, err := analyzeDkimSelectors(errGroupCtx, domain, config.DkimSelectors, dnsClient)
+			recordCollection, err := analyzeDkimSelectors(errGroupCtx, domain, config.DkimSelectors, dnsClient, config.KeyBlocklists)
 			if err != nil {
 				return fmt.Errorf("analyze dkim selectors: %w", err)
 			}
@@ -555,14 +555,52 @@ func addUnacknowledgedNetworkProblems(
 	return nil
 }
 
+// wildcardProbeSelector is a selector no domain publishes. An answer for it is one the domain gives
+// for every selector.
+const wildcardProbeSelector = "altshift-wildcard-probe"
+
+// wildcardSelector is what a record published for every selector is reported under.
+const wildcardSelector = "*"
+
+// dkimAnswers fetches the TXT records at a selector, sorted. It returns none for a selector that does
+// not exist.
+//
+// The records are fetched as they stand rather than parsed on the way, so that one that does not
+// parse is something to report rather than an error.
+func dkimAnswers(
+	ctx context.Context,
+	domain string,
+	selector string,
+	dnsClient *dnsUtilsClient.Client,
+) ([]string, error) {
+	answer, err := dnsClient.GetDkimRecordString(dnsUtilsContext.WithDnsContext(ctx), domain, selector)
+	if err != nil {
+		if multipleRecordsError, ok := errors.AsType[*dnsUtilsErrors.MultipleRecordsError](err); ok && multipleRecordsError != nil {
+			return slices.Sorted(slices.Values(multipleRecordsError.Records)), nil
+		}
+
+		return nil, altshiftErrors.New(fmt.Errorf("get dkim record string: %w", err), domain, selector, dnsClient)
+	}
+	if answer == "" {
+		return nil, nil
+	}
+
+	return []string{answer}, nil
+}
+
 // analyzeDkimSelectors probes each candidate selector and analyses whatever
 // records turn up. A selector that fails to resolve is skipped rather than
 // failing the sweep: the selectors are guesses, and most of them miss.
+//
+// A domain with a wildcard record answers for every selector guessed at. That
+// record is reported once, under the selector "*", and a selector is reported
+// beside it only if it answers with something else.
 func analyzeDkimSelectors(
 	ctx context.Context,
 	domain string,
 	dkimSelectors []string,
 	dnsClient *dnsUtilsClient.Client,
+	keyBlocklists []compromised_key.Blocklist,
 ) ([]*dkimTypes.RecordWithProblems, error) {
 	if len(dkimSelectors) == 0 {
 		return nil, nil
@@ -572,66 +610,67 @@ func analyzeDkimSelectors(
 		return nil, altshiftErrors.NewWithTrace(nil_error.New("dns client"))
 	}
 
-	var waitGroup sync.WaitGroup
-	weightedSemaphore := semaphore.NewWeighted(int64(dkimLookupConcurrency))
+	// The probe goes first in the list, so its result does too.
+	selectors := append([]string{wildcardProbeSelector}, dkimSelectors...)
+	answersBySelector := make([][]string, len(selectors))
 
-	var recordCollection []*dkimTypes.RecordWithProblems
-	var recordCollectionMutex sync.Mutex
+	var errGroup altshiftErrgroup.Group
+	errGroup.SetLimit(dkimLookupConcurrency)
 
-	for _, selector := range dkimSelectors {
-		if err := weightedSemaphore.Acquire(ctx, 1); err != nil {
-			// The context is done; stop starting work and report whatever the
-			// already-started lookups produced.
-			break
-		}
+	for i, selector := range selectors {
+		errGroup.Go(
+			func() error {
+				// Once the context is done, report whatever the lookups made so far produced.
+				if ctx.Err() != nil {
+					return nil
+				}
 
-		waitGroup.Add(1)
-		go func() {
-			defer waitGroup.Done()
-			defer weightedSemaphore.Release(1)
+				answers, err := dkimAnswers(ctx, domain, selector, dnsClient)
+				if err != nil {
+					slog.WarnContext(
+						altshiftContext.WithError(ctx, fmt.Errorf("dkim answers: %w", err)),
+						"An error occurred when getting a DKIM record. Skipping the selector.",
+					)
 
-			ctxWithDns := dnsUtilsContext.WithDnsContext(ctx)
+					return nil
+				}
 
-			record, err := dnsClient.GetDkimRecord(ctxWithDns, domain, selector)
-			if err != nil {
-				slog.WarnContext(
-					altshiftContext.WithError(
-						ctxWithDns,
-						altshiftErrors.New(
-							fmt.Errorf("get dkim record: %w", err),
-							domain, selector, dnsClient,
-						),
-					),
-					"An error occurred when getting a DKIM record. Skipping the selector.",
-				)
+				answersBySelector[i] = answers
 
-				return
-			}
-			if record == nil {
-				return
-			}
-
-			problems, err := dkim.Analyze(record)
-			if err != nil {
-				slog.ErrorContext(
-					altshiftContext.WithError(
-						ctxWithDns,
-						altshiftErrors.New(fmt.Errorf("analyze: %w", err), record),
-					),
-					"An error occurred when analyzing a DKIM record. Recording it without problems.",
-				)
-			}
-
-			recordCollectionMutex.Lock()
-			recordCollection = append(
-				recordCollection,
-				&dkimTypes.RecordWithProblems{Record: record, Problems: problems},
-			)
-			recordCollectionMutex.Unlock()
-		}()
+				return nil
+			},
+		)
 	}
 
-	waitGroup.Wait()
+	if err := errGroup.Wait(); err != nil {
+		return nil, fmt.Errorf("err group wait: %w", err)
+	}
+
+	wildcardAnswers := answersBySelector[0]
+
+	var recordCollection []*dkimTypes.RecordWithProblems
+
+	for i, selector := range selectors {
+		answers := answersBySelector[i]
+		if i == 0 {
+			selector = wildcardSelector
+		} else if len(wildcardAnswers) > 0 && slices.Equal(answers, wildcardAnswers) {
+			continue
+		}
+
+		records, err := dkim.AnalyzeAnswers(domain, selector, answers, keyBlocklists...)
+		if err != nil {
+			slog.ErrorContext(
+				altshiftContext.WithError(
+					ctx,
+					altshiftErrors.New(fmt.Errorf("analyze answers: %w", err), domain, selector),
+				),
+				"An error occurred when analyzing a DKIM record. Recording what could be established.",
+			)
+		}
+
+		recordCollection = append(recordCollection, records...)
+	}
 
 	return recordCollection, nil
 }

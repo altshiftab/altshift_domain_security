@@ -110,3 +110,34 @@ func TestDefaultDkimSelectorsAreDistinct(t *testing.T) {
 		seen[selector] = true
 	}
 }
+
+func TestCommonDkimSelectors(t *testing.T) {
+	t.Parallel()
+
+	selectors, err := CommonDkimSelectors()
+	if err != nil {
+		t.Fatalf("CommonDkimSelectors() = %v, want nil", err)
+	}
+
+	if len(selectors) <= len(DefaultDkimSelectors) {
+		t.Errorf("len(selectors) = %d, want more than the %d defaults", len(selectors), len(DefaultDkimSelectors))
+	}
+	for i, selector := range DefaultDkimSelectors {
+		if slices.Index(selectors, selector) != i {
+			t.Errorf("selector %q is not where the defaults have it, at %d", selector, i)
+		}
+	}
+
+	seen := make(map[string]struct{})
+	for _, selector := range selectors {
+		if _, ok := seen[selector]; ok {
+			t.Errorf("selector %q is listed twice", selector)
+		}
+		seen[selector] = struct{}{}
+	}
+
+	// Where a weak Debian key was found in 2024 that the defaults would have missed.
+	if !slices.Contains(selectors, "beta") {
+		t.Error("the selectors lack \"beta\"")
+	}
+}

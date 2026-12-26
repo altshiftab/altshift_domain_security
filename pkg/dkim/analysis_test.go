@@ -30,6 +30,15 @@ func TestAnalyze(t *testing.T) {
 				Version:       1,
 				PublicKeyData: "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDDmzRmJRQxLEuyYiyMg4suA2SyMwR5MGHpP9diNT1hRiwUd/mZp1ro7kIDTKS8ttkI6z6eTRW9e9dDOxzSxNuXmume60Cjbu08gOyhPG3GfWdg7QkdN6kR4V75MFlw624VY35DaXBvnlTJTgRg/EW72O1DiYVThkyCgpSYS8nmEQIDAQAB",
 			},
+			expected: []*problemTypes.Problem{
+				{
+					Id:          rule_id.ShortRsaKeyLength,
+					Title:       rule_id_mappings.RuleIdToTitle[rule_id.ShortRsaKeyLength],
+					Description: rule_id_mappings.RuleIdToDescription[rule_id.ShortRsaKeyLength],
+					Details:     "Key length: 1024 bits.",
+					Severity:    rule_id_mappings.RuleIdToSeverity[rule_id.ShortRsaKeyLength],
+				},
+			},
 		},
 		{
 			name: "non-rsa key skipped",

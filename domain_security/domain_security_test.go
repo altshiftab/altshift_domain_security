@@ -2,6 +2,7 @@ package domain_security
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"net"
 	"net/netip"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/altshiftab/altshift_domain_security/domain_security/domain_security_config"
+	dkimRuleId "github.com/altshiftab/altshift_domain_security/pkg/dkim/rule_id"
 	dmarcRuleId "github.com/altshiftab/altshift_domain_security/pkg/dmarc/rule_id"
 	spfRuleId "github.com/altshiftab/altshift_domain_security/pkg/spf/rule_id"
 	problemTypes "github.com/altshiftab/altshift_domain_security/types/problem"
@@ -72,6 +74,16 @@ func newFakeDNS(t *testing.T, records map[string][]string) *fakeDNS {
 	return fake
 }
 
+// characterStrings splits an entry into the strings of at most 255 bytes that a TXT record is made of.
+func characterStrings(entry string) []string {
+	var parts []string
+	for part := range slices.Chunk([]byte(entry), 255) {
+		parts = append(parts, string(part))
+	}
+
+	return parts
+}
+
 func (fake *fakeDNS) handle(writer dns.ResponseWriter, request *dns.Msg) {
 	message := new(dns.Msg)
 	message.SetReply(request)
@@ -79,6 +91,10 @@ func (fake *fakeDNS) handle(writer dns.ResponseWriter, request *dns.Msg) {
 
 	for _, question := range request.Question {
 		entries, ok := fake.records[dns.CanonicalName(question.Name)]
+		if !ok {
+			// "*" answers for every name that is not listed.
+			entries, ok = fake.records["*"]
+		}
 		if !ok {
 			message.Rcode = dns.RcodeNameError
 			continue
@@ -98,7 +114,7 @@ func (fake *fakeDNS) handle(writer dns.ResponseWriter, request *dns.Msg) {
 						Class:  dns.ClassINET,
 						Ttl:    60,
 					},
-					Txt: []string{entry},
+					Txt: characterStrings(entry),
 				},
 			)
 		}
@@ -617,7 +633,7 @@ func TestAnalyzeDkimSelectors(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			records, err := analyzeDkimSelectors(context.Background(), "example.com", testCase.selectors, testCase.dnsClient)
+			records, err := analyzeDkimSelectors(context.Background(), "example.com", testCase.selectors, testCase.dnsClient, nil)
 
 			if testCase.wantErr {
 				if err == nil {
@@ -650,13 +666,115 @@ func TestAnalyzeDkimSelectors_BeyondTheConcurrencyLimit(t *testing.T) {
 
 	fake := newFakeDNS(t, records)
 
-	found, err := analyzeDkimSelectors(context.Background(), "example.com", selectors, fake.client())
+	found, err := analyzeDkimSelectors(context.Background(), "example.com", selectors, fake.client(), nil)
 	if err != nil {
 		t.Fatalf("analyzeDkimSelectors() = %v, want nil", err)
 	}
 
 	if len(found) != len(selectors) {
 		t.Errorf("len(found) = %d, want %d", len(found), len(selectors))
+	}
+}
+
+// weakKeyRecord publishes the public half of rsa2048/ssl/le64/31337-nornd-old.key in
+// https://github.com/badkeys/debianopenssl.
+const weakKeyRecord = "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA263P/LZQkgtO8qHR9v74+z6Hgyzt4Beax27XZRFbgrNkpnnETpAbL2uIf6fiLGtchhNo+EM6MItCN6U5JATNTNoO224AuZ8yaWZMBfCs7eSL8VDEhYyWvaSXXyI2SUIjW8PxddtXhagaog0zYQK6Rj58ENvi4SzDFe7F/2j443LJcbJeP6hmv35S6CH8pKdmNl3C9qHQtzvZ4soRGSIcclwG6IPby9t/vJc//G4/Hh23mH5y4JM6wyVEL7iNqiyxUqc+Ktc/InU/3YsKbQHj1dZEu3LKIQJk+8RnMK5LkAjNUQRiVOF6BpKIZhM1HWfi7frMrPo6FhBo0Tty7NyZIwIDAQAB"
+
+// What the sweep makes of the answers, given as "selector: rule ids" for each record found.
+func TestAnalyzeDkimSelectors_Reports(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name     string
+		records  map[string][]string
+		expected []string
+	}{
+		{
+			// These used to be logged and dropped.
+			name: "records that are wrong are reported, in the order they were asked for",
+			records: map[string][]string{
+				"a._domainkey.example.com.": {"v=DKIM1; k=rsa; p=AAAA"},
+				"b._domainkey.example.com.": {weakKeyRecord},
+				"c._domainkey.example.com.": {"v=DKIM1; p=", "v=DKIM1; k=rsa; p="},
+			},
+			expected: []string{
+				"a: " + dkimRuleId.SyntaxError,
+				"b: " + dkimRuleId.CompromisedKey,
+				"c: " + dkimRuleId.MultipleRecords,
+				"c: ",
+			},
+		},
+		{
+			name:     "a wildcard DKIM record is reported once",
+			records:  map[string][]string{"*": {weakKeyRecord}},
+			expected: []string{"*: " + dkimRuleId.CompromisedKey},
+		},
+		{
+			name: "a selector beside a wildcard is reported for what differs",
+			records: map[string][]string{
+				"*":                         {"v=DKIM1; p="},
+				"b._domainkey.example.com.": {weakKeyRecord},
+			},
+			expected: []string{"*: ", "b: " + dkimRuleId.CompromisedKey},
+		},
+		{
+			name:    "a wildcard SPF record is nobody's DKIM record",
+			records: map[string][]string{"*": {"v=spf1 -all"}},
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			fake := newFakeDNS(t, testCase.records)
+
+			records, err := analyzeDkimSelectors(t.Context(), "example.com", []string{"a", "b", "c"}, fake.client(), nil)
+			if err != nil {
+				t.Fatalf("analyzeDkimSelectors() = %v, want nil", err)
+			}
+
+			var got []string
+			for _, record := range records {
+				got = append(got, record.Record.Selector+": "+strings.Join(problemIds(record.Problems), ","))
+			}
+			if !slices.Equal(got, testCase.expected) {
+				t.Errorf("analyzeDkimSelectors() reported %q, want %q", got, testCase.expected)
+			}
+		})
+	}
+}
+
+type listedKeys struct{}
+
+func (listedKeys) Lookup([sha256.Size]byte) (string, bool) { return "a test list", true }
+
+func TestGetDomainSecurity_KeyBlocklists(t *testing.T) {
+	t.Parallel()
+
+	fake := newFakeDNS(t, map[string][]string{
+		"a._domainkey.mail.example.com.": {
+			"v=DKIM1; k=ed25519; p=11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+		},
+	})
+
+	metadata, err := GetDomainSecurity(
+		t.Context(),
+		"mail.example.com",
+		domain_security_config.WithDnsClient(fake.client()),
+		domain_security_config.WithDkimSelectors("a"),
+		domain_security_config.WithKeyBlocklists(listedKeys{}),
+	)
+	if err != nil {
+		t.Fatalf("GetDomainSecurity() = %v, want nil", err)
+	}
+	if metadata == nil || metadata.DkimData == nil || len(metadata.DkimData.RecordCollection) != 1 {
+		t.Fatal("the DKIM record was not reported")
+	}
+
+	problems := metadata.DkimData.RecordCollection[0].Problems
+	if ids := problemIds(problems); !slices.Equal(ids, []string{dkimRuleId.CompromisedKey}) {
+		t.Errorf("problems = %v, want %q", ids, dkimRuleId.CompromisedKey)
 	}
 }
 

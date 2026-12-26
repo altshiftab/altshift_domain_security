@@ -8,10 +8,12 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/altshiftab/altshift_domain_security/domain_security/domain_security_config"
 	"github.com/altshiftab/utils_go/pkg/cli/argument_parser"
 	"github.com/altshiftab/utils_go/pkg/cli/argument_parser/option"
 )
@@ -348,5 +350,74 @@ func TestResultAndLogUseSeparateStreams(t *testing.T) {
 	}
 	if strings.Contains(stdout.String(), "An auxiliary check failed") {
 		t.Errorf("the warning leaked onto stdout\n%s", stdout.String())
+	}
+}
+
+func TestChooseDkimSelectors(t *testing.T) {
+	t.Parallel()
+
+	common, err := domain_security_config.CommonDkimSelectors()
+	if err != nil {
+		t.Fatalf("CommonDkimSelectors() = %v, want nil", err)
+	}
+
+	testCases := []struct {
+		name     string
+		list     string
+		common   bool
+		expected []string
+	}{
+		{name: "nothing asked for leaves the library's default"},
+		{name: "the common ones", common: true, expected: common},
+		{name: "a list", list: "a, b", expected: []string{"a", "b"}},
+		{name: "a list where the common ones are the default", list: "a", common: true, expected: []string{"a"}},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			selectors, err := chooseDkimSelectors(testCase.list, testCase.common)
+			if err != nil {
+				t.Fatalf("chooseDkimSelectors() = %v, want nil", err)
+			}
+			if !slices.Equal(selectors, testCase.expected) {
+				t.Errorf("chooseDkimSelectors() = %v, want %v", selectors, testCase.expected)
+			}
+		})
+	}
+}
+
+func TestLoadKeyBlocklists(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "blocklist.dat")
+	if err := os.WriteFile(path, make([]byte, 16), 0o600); err != nil {
+		t.Fatalf("os write file: %v", err)
+	}
+
+	testCases := []struct {
+		name     string
+		path     string
+		expected int
+		wantErr  bool
+	}{
+		{name: "no path"},
+		{name: "a blocklist", path: path, expected: 1},
+		{name: "an absent file", path: path + ".absent", wantErr: true},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			blocklists, err := loadKeyBlocklists(testCase.path)
+			if (err != nil) != testCase.wantErr {
+				t.Fatalf("loadKeyBlocklists() = %v, want an error: %v", err, testCase.wantErr)
+			}
+			if len(blocklists) != testCase.expected {
+				t.Errorf("len(blocklists) = %d, want %d", len(blocklists), testCase.expected)
+			}
+		})
 	}
 }

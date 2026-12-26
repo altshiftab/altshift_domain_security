@@ -26,8 +26,8 @@ import (
 	"github.com/altshiftab/utils_go/pkg/errors/types/nil_error"
 	"github.com/altshiftab/utils_go/pkg/http/types/fetch_config"
 	"github.com/altshiftab/utils_go/pkg/net/types/domain_parts"
+	altshiftErrgroup "github.com/altshiftab/utils_go/pkg/sync/errgroup"
 	"github.com/miekg/dns"
-	"golang.org/x/sync/errgroup"
 )
 
 // sharedHostingDomainLimit bounds how many domains a single address may map to
@@ -137,7 +137,7 @@ func ReverseWhois(
 	var domains []*domainTypes.Domain
 	var domainsMutex sync.Mutex
 
-	errGroup, errGroupCtx := errgroup.WithContext(ctx)
+	errGroup, errGroupCtx := altshiftErrgroup.WithContext(ctx)
 
 	for _, term := range termStrings {
 		errGroup.Go(

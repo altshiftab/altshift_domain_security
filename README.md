@@ -18,7 +18,8 @@ Everything a forged message would have to get past, and all of it from DNS:
 | --- | --- |
 | `domain_security` | All of the below at once, for one domain |
 | `pkg/spf` | Does the domain say who may send for it, and is what it says sound? |
-| `pkg/dkim` | Are the keys it signs with published, and are they strong enough to mean anything? |
+| `pkg/dkim` | Are the keys it signs with published, are they strong enough to mean anything, and does anyone else hold them? |
+| `pkg/compromised_key` | Is a key one whose private half is publicly known? |
 | `pkg/dmarc` | What does it tell a receiver to do when the answer is no, and does anyone hear about it? |
 | `pkg/report` | The above, collected into findings with a source, a severity and a description |
 | `pkg/discovery` | Which other domains a registration record or a reverse lookup associates with this one |
@@ -36,4 +37,21 @@ over in the clear.
 
 ## Command
 
-    go run ./cmd/altshift_domain_security <domain>
+    go run ./cmd/altshift_domain_security security <domain>
+
+DKIM selectors cannot be enumerated, only guessed at. `security` guesses at some 190 of them; `audit`,
+which covers many domains, at the ten most common unless given `--common-dkim-selectors`. The old
+keys are at the selectors that were forgotten.
+
+## Compromised keys
+
+The keys Debian's OpenSSL generated between 2006 and 2008 (CVE-2008-0166) are always recognised, at
+1024 and 2048 bits: the hashes of all 786,432 are embedded, 6 MB of them. `cmd/debian_openssl_keys`
+wrote the list, and has no reason to do so again.
+
+[badkeys](https://badkeys.info) keeps a larger list, with the private keys found in firmware,
+documentation, repositories and leaks. It is updated often, so it is not carried here; hand it over
+with `--badkeys-blocklist`:
+
+    badkeys --update-bl
+    go run ./cmd/altshift_domain_security security --badkeys-blocklist ~/.cache/badkeys/blocklist.dat <domain>
