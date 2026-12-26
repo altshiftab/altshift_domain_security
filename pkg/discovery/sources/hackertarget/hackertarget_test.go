@@ -144,6 +144,11 @@ func TestQueryReverseIp_ParsesNamesAndSendsTheQuery(t *testing.T) {
 		t.Fatal("no request was made")
 	}
 
+	const expectedUrl = "https://api.hackertarget.com/reverseiplookup/?apikey=secret&q=192.0.2.1"
+	if got := transport.request.URL.String(); got != expectedUrl {
+		t.Errorf("url = %q, want %q", got, expectedUrl)
+	}
+
 	query := transport.request.URL.Query()
 	if got := query.Get("q"); got != "192.0.2.1" {
 		t.Errorf("q = %q, want %q", got, "192.0.2.1")

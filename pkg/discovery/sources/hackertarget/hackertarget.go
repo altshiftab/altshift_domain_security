@@ -17,7 +17,11 @@ import (
 	altshiftHttpUtils "github.com/altshiftab/utils_go/pkg/http/utils"
 )
 
-const ReverseIpUrl = "https://api.hackertarget.com/reverseiplookup/"
+// The address of the reverse IP lookup, without the query, which carries the API key.
+const (
+	reverseIpHost = "api.hackertarget.com"
+	reverseIpPath = "/reverseiplookup/"
+)
 
 // The API reports these two conditions as a plain-text body with a 200, so they
 // have to be recognised by their text rather than by a status code.
@@ -50,11 +54,11 @@ func QueryReverseIp(
 	query := url.Values{}
 	query.Set("q", ipv4.String())
 	query.Set("apikey", apiKey)
-	requestUrlString := ReverseIpUrl + "?" + query.Encode()
+	requestUrl := &url.URL{Scheme: "https", Host: reverseIpHost, Path: reverseIpPath, RawQuery: query.Encode()}
 
-	_, responseBody, err := altshiftHttpUtils.Fetch(ctx, requestUrlString, fetchOptions...)
+	_, responseBody, err := altshiftHttpUtils.Fetch(ctx, requestUrl.String(), fetchOptions...)
 	if err != nil {
-		return nil, altshiftErrors.New(fmt.Errorf("fetch: %w", err), ReverseIpUrl, ipv4)
+		return nil, altshiftErrors.New(fmt.Errorf("fetch: %w", err), ipv4)
 	}
 
 	switch {

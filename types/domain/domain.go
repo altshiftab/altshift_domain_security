@@ -47,7 +47,6 @@ type Domain struct {
 	Subdomain        string    `json:"subdomain,omitzero"`
 	TopLevelDomain   string    `json:"top_level_domain,omitzero"`
 	Metadata         *Metadata `json:"metadata,omitzero"`
-	_                struct{}  `additionalProperties:"false"`
 }
 
 // Validate reports whether the domain names something that can be looked up.

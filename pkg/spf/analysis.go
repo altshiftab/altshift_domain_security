@@ -63,7 +63,7 @@ func AnalyzeRecord(record *altshiftSpf.Record) ([]*problemTypes.Problem, int) {
 
 				trailingNonRedirect := false
 				for _, laterTerm := range record.Terms[directive.Index+1:] {
-					if mod, ok := laterTerm.(*altshiftSpf.Modifier); ok && mod != nil && strings.ToLower(mod.Label) == "redirect" {
+					if mod, ok := laterTerm.(*altshiftSpf.Modifier); ok && mod != nil && strings.EqualFold(mod.Label, "redirect") {
 						continue
 					}
 					trailingNonRedirect = true
@@ -97,7 +97,7 @@ func AnalyzeRecord(record *altshiftSpf.Record) ([]*problemTypes.Problem, int) {
 				continue
 			}
 
-			if strings.ToLower(modifier.Label) == "redirect" {
+			if strings.EqualFold(modifier.Label, "redirect") {
 				if redirectPresent {
 					ruleIdSet[rule_id.MultipleRedirect] = true
 				}
