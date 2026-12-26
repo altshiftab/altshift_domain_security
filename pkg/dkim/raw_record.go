@@ -1,7 +1,11 @@
 package dkim
 
 import (
+	"bytes"
+	"crypto/ed25519"
 	"encoding/base64"
+	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -43,14 +47,21 @@ var ignoredCharacters = strings.NewReplacer(
 	"-", "+", "_", "/",
 )
 
+// privateKeyArmor is what the opening or closing line of an armored private key holds, whichever the
+// type of the key, and PGP's included, as ignoredCharacters leaves it. A note that merely mentions a
+// private key lacks the dashes.
+var privateKeyArmor = regexp.MustCompile(`\+(BEGIN|END)[A-Z0-9]*PRIVATEKEY|PRIVATEKEY(BLOCK)?\+`)
+
+// hexPrivateKey is how hexadecimal has the start of what beginsPrivateKey recognises.
+var hexPrivateKey = regexp.MustCompile(`(?i)30(8[1-4]([0-9a-f]{2}){1,4}|[0-7][0-9a-f])02010[01](02|04|30)`)
+
 const (
-	// privateKeyArmor ends the opening and closing lines of a private key in PEM, whichever the
-	// type of the key, as ignoredCharacters leaves it. A note that merely mentions a private key
-	// lacks the dashes.
-	privateKeyArmor = "PRIVATEKEY+++++"
 	// opensshPrivateKey is how base64 has the magic an OpenSSH private key begins with,
 	// "openssh-key-v1".
 	opensshPrivateKey = "b3BlbnNzaC1rZXktdjE"
+	// encodedArmor is how base64 has "-----BEGIN ", with which a whole PEM file encoded once more
+	// begins.
+	encodedArmor = "LS0tLS1CRUdJTi"
 )
 
 // privateKeyHeaderSize is how many base64 characters hold everything beginsPrivateKey looks at, for
@@ -60,14 +71,27 @@ const privateKeyHeaderSize = 12
 // publishesPrivateKey reports whether the record holds a private key, or the start of one, anywhere
 // in it.
 //
-// The record is not taken apart into tags to find out. One with a private key in it is seldom
-// otherwise in order, and one that is passed over here is quoted in the report as malformed, key and
-// all. Nor is the data parsed as a key: one cut short, or too weak for crypto/x509 to accept, has
+// The record is not taken apart into tags to find out, as one with a private key in it is seldom
+// otherwise in order. Nor is the data parsed as a key: one cut short, or too weak for crypto/x509 to accept, has
 // been published all the same.
 func publishesPrivateKey(answer string) bool {
 	text := ignoredCharacters.Replace(answer)
 
-	if strings.Contains(text, privateKeyArmor) || strings.Contains(text, opensshPrivateKey) {
+	if privateKeyArmor.MatchString(text) || strings.Contains(text, opensshPrivateKey) {
+		return true
+	}
+
+	if hexPrivateKey.MatchString(strings.ReplaceAll(text, ":", "")) {
+		return true
+	}
+
+	if i := strings.Index(text, encodedArmor); i != -1 {
+		if armored := decodeBase64Prefix(text[i:]); privateKeyArmor.MatchString(ignoredCharacters.Replace(string(armored))) {
+			return true
+		}
+	}
+
+	if key, ok := rawTag(answer, "p"); ok && isEd25519PrivateKey(decodeBase64Prefix(ignoredCharacters.Replace(key))) {
 		return true
 	}
 
@@ -79,6 +103,41 @@ func publishesPrivateKey(answer string) bool {
 	}
 
 	return false
+}
+
+// isEd25519PrivateKey reports whether the data is an Ed25519 private key as libraries hand it out: the
+// seed, followed by the public key made from it. The seed alone cannot be told from a public key.
+func isEd25519PrivateKey(data []byte) bool {
+	return len(data) == ed25519.PrivateKeySize &&
+		bytes.Equal(ed25519.NewKeyFromSeed(data[:ed25519.SeedSize]), data)
+}
+
+// longestQuotedValue is how much of a tag may be quoted from a record that could not be read. It is
+// more than any tag but the key and the notes has a use for, and less than any key.
+const longestQuotedValue = 32
+
+// withholdLongValues returns the record with each tag that is long enough to hold a key cut down to
+// its name and its length. No list of what a private key can look like is complete, so what cannot be
+// read is not repeated, whatever it seems to be.
+func withholdLongValues(answer string) string {
+	tags := strings.Split(answer, ";")
+
+	for i, tag := range tags {
+		if len(tag) <= longestQuotedValue {
+			continue
+		}
+
+		name, value, ok := strings.Cut(tag, "=")
+		if !ok || len(name) > longestQuotedValue/2 {
+			tags[i] = fmt.Sprintf("[%d characters withheld]", len(tag))
+
+			continue
+		}
+
+		tags[i] = fmt.Sprintf("%s=[%d characters withheld]", name, len(value))
+	}
+
+	return strings.Join(tags, ";")
 }
 
 // decodeBase64Prefix decodes as much of the value, from its start, as is base64.

@@ -111,7 +111,9 @@ type DkimData struct {
 	Observation
 	RecordCollection []*dkimTypes.RecordWithProblems `json:"record_collection,omitzero"`
 	// UnansweredSelectors are the selectors the resolver gave no answer for. There may be a record at
-	// any of them, so an assessment that has some is not a complete one.
+	// any of them, so an assessment that has some is not a complete one. "*" among them means it is
+	// not known whether the domain has a wildcard record, which it would answer with for every
+	// selector.
 	UnansweredSelectors []string `json:"unanswered_selectors,omitzero"`
 }
 

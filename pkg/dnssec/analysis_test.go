@@ -107,6 +107,10 @@ func TestAnalyze(t *testing.T) {
 		},
 		{name: "a revoked key", records: []*dns.DNSKEY{key(zoneFlags|dns.REVOKE, dns.RSASHA256, debian)}},
 		{name: "not a zone key", records: []*dns.DNSKEY{key(dns.SEP, dns.RSASHA256, debian)}},
+		{
+			name:    "a key of another protocol",
+			records: []*dns.DNSKEY{{Flags: zoneFlags, Protocol: 0, Algorithm: dns.RSASHA256, PublicKey: debian}},
+		},
 		{name: "an algorithm that is not rsa", records: []*dns.DNSKEY{key(zoneFlags, dns.ED448, debian)}},
 		{
 			name: "every compromised key is reported",

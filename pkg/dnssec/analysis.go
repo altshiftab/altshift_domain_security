@@ -17,6 +17,10 @@ import (
 	"github.com/miekg/dns"
 )
 
+// dnssecProtocol is what RFC 4034 section 2.1.2 has the protocol field of a DNSKEY be, for the key to
+// count as one.
+const dnssecProtocol = 3
+
 func MakeRuleIdProblem(ruleId string) *problemTypes.Problem {
 	return &problemTypes.Problem{
 		Id:          ruleId,
@@ -29,15 +33,15 @@ func MakeRuleIdProblem(ruleId string) *problemTypes.Problem {
 // Analyze judges the keys in a zone's DNSKEY records. Each is looked up among Debian's weak OpenSSL
 // keys, and then in whichever other blocklists are given.
 //
-// A key no resolver would validate the zone's records with is left out: one that is revoked, or that
-// is not a zone key.
+// A key no resolver would validate the zone's records with is left out: one that is revoked, that is
+// not a zone key, or that is not of the one protocol there is.
 func Analyze(records []*dns.DNSKEY, blocklists ...compromised_key.Blocklist) []*problemTypes.Problem {
 	var problems []*problemTypes.Problem
 
 	blocklists = append([]compromised_key.Blocklist{compromised_key.DebianOpenssl}, blocklists...)
 
 	for _, record := range records {
-		if record == nil || record.Flags&dns.ZONE == 0 || record.Flags&dns.REVOKE != 0 {
+		if record == nil || record.Protocol != dnssecProtocol || record.Flags&dns.ZONE == 0 || record.Flags&dns.REVOKE != 0 {
 			continue
 		}
 

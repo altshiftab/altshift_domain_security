@@ -800,7 +800,14 @@ func TestAnalyzeDkimSelectors_FailedLookups(t *testing.T) {
 				"b._domainkey.example.com.": 1,
 				"c._domainkey.example.com.": 1,
 			},
-			expectedUnanswered: []string{"a", "b", "c"},
+			expectedUnanswered: []string{"*", "a", "b", "c"},
+		},
+		{
+			// The records may all be the wildcard's then, which the caller has to be told.
+			name:               "so is the wildcard's",
+			failures:           map[string]int{probe: 10},
+			expected:           []string{"a", "b", "c"},
+			expectedUnanswered: []string{"*"},
 		},
 	}
 
@@ -881,7 +888,7 @@ func TestAnalyzeDkimSelectors_CanceledContext(t *testing.T) {
 	if err != nil {
 		t.Fatalf("analyzeDkimSelectors() = %v, want nil", err)
 	}
-	if len(records) != 0 || !slices.Equal(unanswered, []string{"a", "b"}) {
+	if len(records) != 0 || !slices.Equal(unanswered, []string{"*", "a", "b"}) {
 		t.Errorf("analyzeDkimSelectors() = %d records, %q unanswered, want none and all", len(records), unanswered)
 	}
 }

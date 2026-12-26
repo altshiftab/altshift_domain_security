@@ -168,15 +168,17 @@ func analyzeAnswer(
 			return nil, altshiftErrors.New(fmt.Errorf("parse record: %w", err), domain, selector)
 		}
 
+		// What it says cannot be told, so it may be a private key in an encoding that was not
+		// recognised.
 		problem := MakeRuleIdProblem(rule_id.SyntaxError)
 		if errors.Is(err, altshiftDkim.ErrMalformedPublicKeyData) {
 			problem.Details = "The public key in the p= tag cannot be read."
 		} else {
-			problem.Details = fmt.Sprintf("Encountered record: %s", answer)
+			problem.Details = fmt.Sprintf("Encountered record: %s", withholdLongValues(answer))
 		}
 
 		return &dkimTypes.RecordWithProblems{
-			Record:   &altshiftDkim.Record{Raw: answer, Domain: domain, Selector: selector},
+			Record:   &altshiftDkim.Record{Raw: withholdLongValues(answer), Domain: domain, Selector: selector},
 			Problems: []*problemTypes.Problem{problem},
 		}, nil
 	}

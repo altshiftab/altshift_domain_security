@@ -690,8 +690,13 @@ func analyzeDkimSelectors(
 	selectors := append([]string{wildcardProbeSelector}, dkimSelectors...)
 	answersBySelector, unanswered := sweepDkimSelectors(ctx, domain, selectors, dnsClient)
 
-	// The probe is no selector anyone asked about.
-	unanswered = slices.DeleteFunc(unanswered, func(selector string) bool { return selector == wildcardProbeSelector })
+	// Without an answer to the probe, the records reported may all be the one of a wildcard. That is
+	// told under the wildcard's name, as the probe is no selector anyone asked about.
+	for i, selector := range unanswered {
+		if selector == wildcardProbeSelector {
+			unanswered[i] = wildcardSelector
+		}
+	}
 
 	wildcardAnswers := answersBySelector[0]
 

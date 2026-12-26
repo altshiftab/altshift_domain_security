@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json/v2"
 	"encoding/pem"
 	"math/big"
@@ -39,6 +40,8 @@ type keys struct {
 	privateEc        string
 	privatePkcs1Pem  string
 	privatePkcs1Weak string
+	// privateEd25519Raw is the seed and the public key, with no structure around them.
+	privateEd25519Raw string
 }
 
 func must[T any](value T, err error) T {
@@ -47,6 +50,16 @@ func must[T any](value T, err error) T {
 	}
 
 	return value
+}
+
+// twice encodes the text in base64.
+func twice(text string) string {
+	return base64.StdEncoding.EncodeToString([]byte(text))
+}
+
+// hexOf turns base64 into hexadecimal.
+func hexOf(encoded string) string {
+	return hex.EncodeToString(must(base64.StdEncoding.DecodeString(encoded)))
 }
 
 func newKeys(t *testing.T) *keys {
@@ -64,14 +77,15 @@ func newKeys(t *testing.T) *keys {
 	pkcs1 := x509.MarshalPKCS1PrivateKey(rsaKey)
 
 	return &keys{
-		publicRsa:       encode(must(x509.MarshalPKIXPublicKey(&rsaKey.PublicKey))),
-		publicRsaBare:   encode(x509.MarshalPKCS1PublicKey(&rsaKey.PublicKey)),
-		publicEd25519:   encode(ed25519Public),
-		privatePkcs1:    encode(pkcs1),
-		privatePkcs8:    encode(must(x509.MarshalPKCS8PrivateKey(rsaKey))),
-		privateEd25519:  encode(must(x509.MarshalPKCS8PrivateKey(ed25519Private))),
-		privateEc:       encode(must(x509.MarshalECPrivateKey(ecKey))),
-		privatePkcs1Pem: strings.ReplaceAll(string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: pkcs1})), "\n", ""),
+		publicRsa:         encode(must(x509.MarshalPKIXPublicKey(&rsaKey.PublicKey))),
+		publicRsaBare:     encode(x509.MarshalPKCS1PublicKey(&rsaKey.PublicKey)),
+		publicEd25519:     encode(ed25519Public),
+		privatePkcs1:      encode(pkcs1),
+		privatePkcs8:      encode(must(x509.MarshalPKCS8PrivateKey(rsaKey))),
+		privateEd25519:    encode(must(x509.MarshalPKCS8PrivateKey(ed25519Private))),
+		privateEc:         encode(must(x509.MarshalECPrivateKey(ecKey))),
+		privatePkcs1Pem:   strings.ReplaceAll(string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: pkcs1})), "\n", ""),
+		privateEd25519Raw: encode(ed25519Private),
 		// The header of a key of so few bits that its length fits in one byte.
 		privatePkcs1Weak: encode([]byte{0x30, 0x40, 0x02, 0x01, 0x00, 0x02, 0x11, 0x00, 0xc5}),
 	}
@@ -226,6 +240,13 @@ func TestAnalyzeAnswers_PrivateKey(t *testing.T) {
 		{name: "beside a quoted version", answer: `v="DKIM1"; k="rsa"; p=` + keys.privatePkcs1},
 		{name: "OpenSSH", answer: "v=DKIM1; p=" + base64.StdEncoding.EncodeToString([]byte("openssh-key-v1\x00rest"))},
 		{name: "encrypted, as PEM", answer: "v=DKIM1; p=-----BEGIN ENCRYPTED PRIVATE KEY-----Zm9v"},
+		{name: "a PEM file encoded once more", answer: "v=DKIM1; k=rsa; p=" + twice(keys.privatePkcs1Pem)},
+		{name: "a PEM file encoded once more, with no version", answer: "k=rsa; p=" + twice(keys.privatePkcs1Pem)},
+		{name: "in hexadecimal", answer: "v=DKIM1; k=rsa; p=" + hexOf(keys.privatePkcs1)},
+		{name: "in hexadecimal, of a tiny key", answer: "v=DKIM1; k=rsa; p=" + strings.ToUpper(hexOf(keys.privatePkcs1Weak))},
+		{name: "ed25519 without a structure", answer: "v=DKIM1; k=ed25519; p=" + keys.privateEd25519Raw},
+		{name: "armored by PGP", answer: "v=DKIM1; p=-----BEGIN PGP " + "PRIVATE KEY BLOCK-----lQOYBGVr"},
+		{name: "armored with a dash too few", answer: "v=DKIM1; p=----BEGIN ENCRYPTED PRIVATE KEY----Zm9vYmFy"},
 		{name: "with an unknown key type", answer: "v=DKIM1; k=exotic; p=" + keys.privatePkcs1},
 	}
 
@@ -258,6 +279,57 @@ func TestAnalyzeAnswers_PrivateKey(t *testing.T) {
 			}
 			if strings.Contains(string(data), testCase.answer[len(testCase.answer)-12:]) {
 				t.Errorf("the report holds the key: %s", data)
+			}
+		})
+	}
+}
+
+// Not every encoding of a private key is recognised, nor can be, so what cannot be read is not repeated.
+func TestAnalyzeAnswers_UnreadableRecordIsNotQuoted(t *testing.T) {
+	t.Parallel()
+
+	keys := newKeys(t)
+	reversed := []byte(keys.privatePkcs8)
+	slices.Reverse(reversed)
+	secret := strings.ReplaceAll(string(reversed), "=", "")
+
+	testCases := []struct {
+		name   string
+		answer string
+		// expected is what is still quoted, so that a reader can tell what is wrong.
+		expected string
+	}{
+		{name: "in p=", answer: "v=DKIM1; k=exotic; h=?; p=" + secret, expected: "v=DKIM1; k=exotic; h=?; p=["},
+		{name: "without a tag", answer: "v=DKIM1; " + secret + "; p=?", expected: "v=DKIM1;["},
+		{name: "without separators", answer: "v=DKIM1 k=rsa p=" + secret, expected: "v=["},
+		{name: "in a tag there is not", answer: "v=DKIM1; " + secret[:40] + "=" + secret + "; p=?", expected: "v=DKIM1;["},
+		{name: "in the notes", answer: "v=DKIM1; p=?; n=" + secret, expected: "v=DKIM1; p=?; n=["},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			records, err := AnalyzeAnswers("example.com", "selector1", []string{testCase.answer})
+			if err != nil {
+				t.Fatalf("AnalyzeAnswers() = %v, want nil", err)
+			}
+			if len(records) != 1 || len(records[0].Problems) != 1 || records[0].Problems[0].Id != rule_id.SyntaxError {
+				t.Fatalf("AnalyzeAnswers() = %+v, want one record with a syntax error", records)
+			}
+
+			if raw := records[0].Record.Raw; !strings.HasPrefix(raw, testCase.expected) {
+				t.Errorf("raw = %q, want it to begin with %q", raw, testCase.expected)
+			}
+
+			data, err := json.Marshal(records)
+			if err != nil {
+				t.Fatalf("json marshal: %v", err)
+			}
+			for start := 0; start+16 <= len(secret); start += 16 {
+				if strings.Contains(string(data), secret[start:start+16]) {
+					t.Fatalf("the report repeats what it could not read: %s", data)
+				}
 			}
 		})
 	}
